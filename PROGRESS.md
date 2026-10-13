@@ -267,3 +267,7 @@ Update this file at the end of every phase: status, what exists, deviations, how
 - **Multiple comparisons.** The paired table adds Holm-adjusted p-values (`p_holm`), computed over all paired cells of a task, next to the per-cell one-sided p. A bootstrap p of 0 is shown as `< 1/n_boot`.
 - Removed the raw per-layer `ehr_mass_L*` attention values. Only the per-layer ratio and the overall means are reported.
 
+
+## Revision 6 (2026-10-12): GPU resume fix
+- First run on the GPU box: every resume failed with `TypeError: RNG state must be a torch.ByteTensor`. `last.pt` was loaded with `map_location=<cuda>`, which moved the saved RNG states to the GPU. The fix is to load resume checkpoints on CPU (model and optimizer state still go to the model's device via `load_state_dict`) and to force CPU in `utils.set_rng_state`.
+- The tests now run on CPU (`device=cpu` in `tiny_config`), because the exact-resume tests compare weights bit for bit and CUDA kernels aren't guaranteed deterministic.

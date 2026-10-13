@@ -81,7 +81,9 @@ class Trainer:
         last = self.ckpt_dir / "last.pt"
         if not last.exists():
             return False
-        ck = torch.load(last, map_location=self.device, weights_only=False)
+        # load on CPU: RNG states must stay CPU ByteTensors; load_state_dict moves weights / optimizer state
+        # to the model's device
+        ck = torch.load(last, map_location="cpu", weights_only=False)
         check_compat(ck["config"], self.cfg, str(self.run_dir), force)
         self.state = dict(ck["trainer"])
         if self.state["complete"]:

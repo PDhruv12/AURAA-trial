@@ -7,6 +7,7 @@ from auraa.data.synthetic import SyntheticSource
 def tiny_config() -> Config:
     """Small but structurally faithful config: 30 s windows, 2.5 s patches, tiny model, synthetic source."""
     return load_config(overrides=[
+        "device=cpu",  # deterministic: exact-resume tests compare weights bit for bit (CUDA kernels may not be)
         "data.source=synthetic", "data.window_s=30", "data.synthetic.n_subjects=24",
         "data.synthetic.windows_per_subject=2", "data.max_M=24", "data.synthetic.n_distractors=[2,10]",
         "model.d=32", "model.heads=4", "model.k_wearable=8", "model.k_clinical=4", "model.rel_hidden=32",
