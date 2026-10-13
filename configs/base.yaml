@@ -1,0 +1,35 @@
+# Spec-size defaults (Spec.md 3.1). Real experiments are MIMIC-III: merge configs/exp/mimic3.yaml on top.
+#   uv run auraa suite --config configs/base.yaml configs/exp/mimic3.yaml
+device: auto
+data:
+  source: mimic3
+  sample_rate: 100
+  window_s: 300
+  patch_s: 2.5
+  max_M: 64
+model:
+  d: 128
+  heads: 4
+  k_wearable: 64
+  k_clinical: 32
+  ffn_mult: 4
+  n_fusion_layers: 5
+  eps: 1.0e-4
+  tau: 60.0
+  beta: 8.0
+train:
+  batch_size: 32
+  lr: 3.0e-4
+  epochs: 30
+  pretrain_epochs: 15
+  lam: 1.0
+  num_workers: 4
+  mask:
+    wave_strategies: [random, channel, block]
+    wave_probs: [0.4, 0.3, 0.3]
+    ehr_strategies: [random, anchor]
+    ehr_probs: [0.7, 0.3]
+    ehr_weight: 1.0
+eval:
+  seeds: [0, 1, 2]
+  tasks: []            # empty = every task the data defines (MIMIC-III: ihm, decomp, pheno)

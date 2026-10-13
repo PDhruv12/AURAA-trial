@@ -1,0 +1,21 @@
+# MIMIC-III run (GPU box). Prerequisites:
+#   1. MIMIC-III v1.4 clinical CSVs + MIMIC-III Waveform Database Matched Subset (PhysioNet credentialed)
+#   2. mimic3-benchmarks (github.com/YerevaNN/mimic3-benchmarks) run through `split_train_val` for
+#      in-hospital-mortality, decompensation and phenotyping -> its `data/` dir is benchmark_root
+# Then:
+#   uv sync --extra cuda --extra mimic           (+ --extra text to embed notes)
+#   uv run auraa embed-notes --config configs/base.yaml configs/exp/mimic3.yaml   (optional)
+#   uv run auraa suite       --config configs/base.yaml configs/exp/mimic3.yaml   (builds the store first)
+run_name: mimic3
+data:
+  source: mimic3
+  store_dir: data_store/mimic3
+  channels: [ECG, PPG, ABP]
+  mimic3:
+    benchmark_root: /data/mimic3-benchmarks/data
+    waveform_root: /data/physionet/mimic3wdb-matched/1.0
+    clinical_root: /data/physionet/mimiciii/1.4
+    text_emb_cache: ""          # e.g. data_store/mimic3_notes_minilm.npz
+    tasks: [ihm, decomp, pheno]
+    decomp_stride_h: 6
+    workers: 16

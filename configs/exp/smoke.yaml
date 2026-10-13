@@ -1,0 +1,33 @@
+# Pipeline smoke test on in-memory synthetic data (nothing stored; not a real experiment). ~10 min CPU:
+#   uv run auraa suite --config configs/base.yaml configs/exp/smoke.yaml
+run_name: smoke
+device: cpu
+data:
+  source: synthetic
+  window_s: 60
+  max_M: 48
+  synthetic:
+    n_subjects: 400
+    windows_per_subject: 4
+    n_distractors: [6, 24]
+model:
+  d: 64
+  k_wearable: 16
+  k_clinical: 8
+  n_fusion_layers: 2
+  rel_hidden: 64
+train:
+  batch_size: 32
+  epochs: 8
+  pretrain_epochs: 3
+  warmup_steps: 50
+  num_workers: 0
+  early_stop_patience: 3
+eval:
+  seeds: [0]
+  tasks: [binary]
+  gap_hours: [0.0, 6.0, 24.0]
+  n_boot: 100
+  rhos: [0.0, 0.25, 0.5, 0.75]
+  noise_types: [mixed, flatline]
+  channel_drops: [[], [ECG], [ABP], [ECG, PPG]]
