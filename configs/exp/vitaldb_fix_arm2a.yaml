@@ -1,0 +1,11 @@
+# Ablation 2a: what does augmentation (A) alone do for the NOVEL model? Layer on top of arm 2:
+#   uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml configs/exp/vitaldb_fix_arm2.yaml configs/exp/vitaldb_fix_arm2a.yaml
+# novel:    ORIGINAL pre-training (run "vitaldb": no B) + fine-tuning with A only (r NOT frozen)
+# baseline: arm 2's baseline (augmented fine-tuning), reused as-is
+# Compare with: run "vitaldb" (no A) -> effect of A on the novel model; arm 2 -> effect of B + new pre-training + freezing.
+run_name: vitaldb_fix_arm2a
+train:
+  r_weight: 0.0
+  freeze_reliability: false
+  pretrain_from: {novel: vitaldb, baseline: vitaldb}
+  kind_from: {baseline: vitaldb_fix_arm2}

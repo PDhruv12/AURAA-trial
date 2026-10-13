@@ -1,0 +1,15 @@
+# Noise-robustness arm 2 (user-requested deviations; see PROGRESS.md). Layer on top of vitaldb.yaml:
+#   uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml configs/exp/vitaldb_fix_arm2.yaml
+# baseline: existing pre-training (run "vitaldb") + fine-tuning with noise augmentation (A)
+# novel:    NEW pre-training with supervised reliability (B) + fine-tuning with A and a frozen reliability path
+# Training never sees drift noise (held out); evaluation tests all noise types. hypo10 only.
+# Own run_name -> own runs/, results/, reports/ folders: nothing is overwritten.
+run_name: vitaldb_fix_arm2
+train:
+  noise_types: [flatline, motion]
+  finetune_rho_max: 0.5
+  r_weight: 1.0
+  freeze_reliability: true
+  pretrain_from: {baseline: vitaldb}
+eval:
+  tasks: [hypo10]

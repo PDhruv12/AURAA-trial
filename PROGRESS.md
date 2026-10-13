@@ -20,14 +20,17 @@ Update this file at the end of every phase: status, what exists, deviations, how
 | R4. Review fixes: masking, config checks, evaluation statistics | ✅ done | `uv run pytest` (99 tests) |
 | R5. Follow-ups to the R4 review | ✅ done | `uv run pytest` |
 | R7. VitalDB prototype data (hypotension onset, post-op AKI) | ✅ done | `uv run pytest` (116 tests) + 20-case dry run |
+| R8. Robust normalisation (median / central-98% range, clip ±20) | ✅ done | `uv run pytest` |
+| R9. Noise-robustness options + arms 2/2a/2b/3 configs + `scripts/diagnose_noise.py` + `scripts/compare_arms.py` | ✅ code done, GPU runs pending | `uv run pytest` (127 tests) + dry arms |
 
 > The phase logs below are history; file names in them predate the R2 restructure (mapping in Revision 2).
-> **Current state = Revision 7.** Phase 8 (MIMIC-IV) is superseded: the real data is MIMIC-III.
+> **Current state = Revision 9.** Phase 8 (MIMIC-IV) is superseded: the real data is MIMIC-III.
 
 ## Spec deviations (user-requested)
 
 | Date | Deviation from Spec.md | Requested change | How to get the spec-literal behaviour |
 |---|---|---|---|
+| 2026-10-13 | **Noise-robustness training options (all off by default):**<br>• **A** `finetune_rho_max`: corrupted windows during fine-tuning, both models<br>• **B** `r_weight`: BCE of `r` against the injected-noise mask in pre-training; real-artifact tokens (clipped / flat) get no "clean" target<br>• `freeze_reliability`: naive pass + reliability predictor frozen in fine-tuning<br>• **C** `finetune_lam`: consistency term in fine-tuning<br>• `noise_types`: corruption types used in training, so some can be held out<br>Spec §3.2.2 gives `r` no direct training signal and §3.5 uses consistency only in pre-training. | "A, B, C make sense" / "Option 1 seems logical" / "do that" (arms 2 + 3 with a baseline+A reference) | Defaults (`r_weight 0`, `finetune_rho_max 0`, `freeze_reliability false`, `finetune_lam 0`, all noise types) |
 | 2026-10-13 | **Extra evaluation reference (beyond the spec's novel-vs-baseline comparison):** for hypotension tasks, a no-model `current_map` row in `clean` with score = −(MAP over the last 60 s of the input window), the same test samples and the same patient bootstrap. It shows whether the models add more than the current blood-pressure level. | "add MAP" | Ignore the `current_map` rows |
 | 2026-10-12 | **Naive pass (§3.2.1) uses CT-RoPE instead of a linear temporal embedding.** Naive queries sit at the same equidistant anchor times as Pass 2; `LinearTimeEmbedding` is removed. Reason: with a linear time term, attention logits are ~linear in t, so a naive latent can't focus on its own neighbourhood and the reliability predictor's "temporally nearest Z_naive latent" (§3.2.2) was effectively a global summary. | "Lets do B and remove LinearTimeEmbedding" | No switch kept (removed on request) |
 | 2026-10-12 | Pre-training masking. §3.5 has MAE on (waveform) tokens only. Added waveform `channel` and `block` masking, plus EHR `random` (15%) and `anchor` masking with an EHR reconstruction loss. | "I want the diff masking strategies" | `train.mask.wave_strategies=[random] train.mask.wave_probs=[1.0] train.mask.ehr_weight=0` |
@@ -329,3 +332,46 @@ Update this file at the end of every phase: status, what exists, deviations, how
   - **Tests:** `test_norm_stats_robust_to_artifacts` (0.2% glitches don't change the scale; merged parts = direct), `test_waveform_normalisation_is_clipped`.
   - **Effect on existing stores:** `stats.npz` and `meta.json` must be rebuilt. For VitalDB that's offline from the raw cache.
 - Open: on the 20-case dry run, validation `wave_recon` was ~12 after one epoch, with a single validation patient (no ABP) whose signal power matches train. That's not diagnosable at this size; check validation `wave_recon` on the 3,000-case run (it should be order 1 and falling).
+
+## Revision 9 (2026-10-13): why the novel model failed under noise, and the fixes
+**Findings** (full VitalDB run + `scripts/diagnose_noise.py` on hypo10, 3 seeds):
+1. **Flatlined ABP is read as hypotension.** The novel model's predicted risk on no-event windows rises +0.074 (≈3.4× its clean mean); the baseline's rises +0.019. Motion noise barely moves either; AKI is unaffected.
+2. **Fine-tuning destroys pre-training's noise invariance.** Relative change of `Z_wearable` under noise: pretrained 0.07–0.14 vs fine-tuned 0.32–0.94.
+3. **`r` is broken by design.** ln r is a softmax shift, so a uniform `r` is a no-op and its level gets no gradient. One seed saturated at `r` = 0 (eps) for every token, and that is the seed that collapsed. Detection AUROC is ≈ 0.5 except weakly for flatline.
+- Training itself was healthy: validation AUROC for the novel model was ≥ the baseline's on every task.
+
+**Fixes** (user-requested, off by default; see "Spec deviations"):
+- `losses.reliability_targets` / `reliability_loss` (B), with real-artifact tokens excluded from the clean targets (option 1).
+- `losses.finetune_loss` (C).
+- Dataset `augment_rho`, `return_clean`, `noise_types` (A, held-out types).
+- `Trainer` freezes `naive`, `reliability` and `q_naive` when `freeze_reliability` is on.
+- `train.source_run`: `pretrain_from` (reuse pre-training) and `kind_from` (reuse a whole model kind). A reused kind skips pre-training lookup, because its source may itself have borrowed pre-training (regression test for exactly that chain).
+- **Configs:**
+  - `configs/exp/vitaldb_fix_arm2.yaml`: baseline (existing pre-training) + A; novel new pre-training with B, fine-tuned with A and frozen `r`; training noise = flatline + motion (drift held out); hypo10 only.
+  - `configs/exp/vitaldb_fix_arm3.yaml`: arm 2 + C, reusing arm 2's novel pre-training and its whole baseline.
+  - Each arm has its own `run_name`, so runs, results and reports never overwrite each other.
+- **Tests:** `tests/test_robustness.py` (8): training noise types, augmentation determinism and clean val, `r` targets skipping real artifacts, the B loss reaching `r`, C for the novel model only, frozen params unchanged, run reuse and the reuse chain.
+- **Dry arms** (20 cases, laptop) ran end to end. The diagnostic resolves reused runs.
+
+- **Frozen reliability path, two follow-ups (2026-10-13):**
+  - **Known gap, kept on purpose: the shared `patcher` is NOT frozen.**
+    - `freeze_reliability` freezes `naive`, `reliability` and `q_naive`. But the reliability predictor reads the patch tokens `x` from the shared `WavePatcher`, directly and through `z_naive`.
+    - The patcher keeps training through the robust pass, so `r`'s token inputs can shift during fine-tuning. The patch statistics are computed from raw signal and don't shift.
+    - **Measured on the 20-case dry arm 2:** the patcher moved 6% (relative), mean |Δr| = 0.007, correlation 1.000, flatline detection AUROC 0.769 → 0.775. Negligible, but that fine-tuning was only 2 small epochs.
+    - **Decision:** keep it for now and check on the GPU run (compare `diagnose_noise.py` table 3 for arm 2 against its pretrained `r`).
+    - **If it matters:** give the reliability path a frozen snapshot of the pretrained patcher, stored as buffers (not parameters, so parity is unaffected), while the robust pass keeps the trainable patcher. Freezing the patcher outright would also stop task adaptation of the waveform tokens.
+  - **Frozen modules stay in eval mode:** `Trainer` re-applies `.eval()` to them after every `model.train()`, so dropout in the naive pass no longer adds noise to `z_naive` / `r` during fine-tuning. `test_frozen_reliability_path_does_not_change` covers both the unchanged weights and the deterministic `r` in train mode.
+- **Ablation arms so each fix can be attributed** (user: "2a and 2b makes sense, so we can track what actually helps"). Arm 2 bundles several changes for the novel model: new pre-training with B, consistency pre-training without drift, A, and freezing. A gain there can't be attributed. All arms below are hypo10, 3 seeds, fine-tuning only (no new pre-training), and all reuse **arm 2's baseline** (baseline + A):
+
+  | Arm | Config | Novel pre-training | Novel fine-tuning | Isolates |
+  |---|---|---|---|---|
+  | 2a | `vitaldb_fix_arm2a.yaml` | original run `vitaldb` (no B) | A only | effect of A on the novel model (vs run `vitaldb`) |
+  | 2 | `vitaldb_fix_arm2.yaml` | new: B, no drift | A + frozen `r` | (bundle) |
+  | 2b | `vitaldb_fix_arm2b.yaml` | arm 2's | A, `r` not frozen | effect of freezing (vs 2) |
+  | 3 | `vitaldb_fix_arm3.yaml` | arm 2's | A + frozen `r` + C | effect of C (vs 2) |
+
+  - **Remaining confound:** B and "pre-training without drift" come from the same new pre-training. Separating them needs one more novel pre-training (B off, drift held out); only worth it if B turns out to matter.
+  - Arms 2a/2b/3 need arm 2 finished first, because they reuse its baseline and/or pre-training.
+- **`scripts/compare_arms.py`:** one table for a task, with a row per evaluation cell (clean "all" / noise / channel / gap). Each arm gets the novel AUROC (mean ± std) and its paired Δ vs the baseline [CI]; there are columns for the chosen baselines. Aggregate only.
+- **Report fix:** the p-value metrics `p_le0` / `p_holm` share the `p_` prefix of experiment parameters, so they showed up as stray `le0` / `holm` columns in the paired tables and were included when grouping cells. `report.param_cols` excludes them. A test checks the paired tables.
+

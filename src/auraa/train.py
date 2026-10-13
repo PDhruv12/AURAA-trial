@@ -27,9 +27,10 @@ from torch.utils.data import DataLoader
 from .config import Config, compat_diff, save_config
 from .data import open_source, task_names
 from .data.dataset import WindowDataset, collate
-from .losses import pretrain_loss, task_loss
+from .losses import finetune_loss, pretrain_loss
 from .metrics import predict, task_metrics, to_device
 from .models import build_model, parity_report
+from .models.novel import NovelModel
 from .utils import (MetricLogger, atomic_json_dump, atomic_torch_save, get_rng_state, git_sha, resolve_device,
                     seed_everything, set_rng_state)
 
@@ -51,8 +52,19 @@ class Trainer:
         self.epochs = tc.pretrain_epochs if mode == "pretrain" else tc.epochs
         total = max(1, self.epochs * math.ceil(len(train_ds) / tc.batch_size))
 
+        self.frozen: list[torch.nn.Module] = []
+        if mode == "finetune" and tc.freeze_reliability and isinstance(self.model, NovelModel):
+            # keep the (pre-trained) reliability path fixed so the task loss can't wash out what r learned.
+            # Known gap (kept on purpose, see PROGRESS.md R9): the shared patcher still trains, so r's token inputs
+            # can shift slightly during fine-tuning.
+            self.frozen = [self.model.naive, self.model.reliability]
+            for mod in self.frozen:
+                mod.requires_grad_(False)
+            self.model.q_naive.requires_grad_(False)
         decay, no_decay = [], []
         for n, p in self.model.named_parameters():
+            if not p.requires_grad:
+                continue
             (no_decay if p.ndim < 2 or "emb" in n or n.startswith(("q_", "mod_")) else decay).append(p)
         self.opt = torch.optim.AdamW([{"params": decay, "weight_decay": tc.weight_decay},
                                       {"params": no_decay, "weight_decay": 0.0}], lr=tc.lr)
@@ -114,13 +126,14 @@ class Trainer:
 
     def _step(self, batch: dict) -> dict[str, float]:
         self.model.train()
+        for mod in self.frozen:  # frozen modules stay in eval mode: no dropout noise in z_naive / r
+            mod.eval()
         batch = to_device(batch, self.device)
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.amp):
             if self.mode == "pretrain":
                 losses = pretrain_loss(self.model, batch, self.cfg)
             else:
-                logits, _ = self.model(batch)
-                losses = {"loss": task_loss(logits.float(), batch)}
+                losses = finetune_loss(self.model, batch, self.cfg)
         self.opt.zero_grad(set_to_none=True)
         losses["loss"].backward()
         gn = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.train.grad_clip)
@@ -235,8 +248,30 @@ def check_done_run(rdir: str | Path, cfg: Config, force: bool) -> None:
 
 
 # ------------------------------------------------------------------------------------------- orchestration
+def source_run(cfg: Config, kind: str, stage: str) -> str:
+    """run_name whose checkpoints a (kind, stage) uses: ``train.kind_from`` (every stage), then
+    ``train.pretrain_from`` (pre-training only), else this run. Lets one run reuse another's finished runs."""
+    if kind in cfg.train.kind_from:
+        return cfg.train.kind_from[kind]
+    if stage == "pretrain" and kind in cfg.train.pretrain_from:
+        return cfg.train.pretrain_from[kind]
+    return cfg.run_name
+
+
 def run_dir(cfg: Config, kind: str, seed: int, stage: str) -> Path:
-    return Path(cfg.runs_dir) / cfg.run_name / kind / f"seed{seed}" / stage
+    return Path(cfg.runs_dir) / source_run(cfg, kind, stage) / kind / f"seed{seed}" / stage
+
+
+def _reused(cfg: Config, kind: str, stage: str, rdir: Path, c: Config, force: bool) -> bool:
+    """True if (kind, stage) comes from another run: it must be finished and config-compatible."""
+    src = source_run(cfg, kind, stage)
+    if src == cfg.run_name:
+        return False
+    if not run_is_complete(rdir):
+        raise RuntimeError(f"{rdir} (reused from run '{src}') is not finished: train run '{src}' first")
+    check_done_run(rdir, c, force)
+    print(f"[reuse] {kind} {stage} from run '{src}'")
+    return True
 
 
 def with_seed(cfg: Config, seed: int, task: str = "") -> Config:
@@ -250,28 +285,39 @@ def train_one(cfg: Config, reader, kind: str, seed: int, task: str, force: bool 
 
     Both models get the same pre-training budget (spec 5: identical conditions)."""
     c = with_seed(cfg, seed, task)
+    if kind in cfg.train.kind_from:  # the whole kind comes from another run: only its finished fine-tune matters
+        fdir = run_dir(c, kind, seed, f"finetune_{task}")
+        _reused(cfg, kind, f"finetune_{task}", fdir, c, force)
+        return fdir
     init_from = None
     if c.train.pretrain_epochs > 0:
         pdir = run_dir(c, kind, seed, "pretrain")
         pc = with_seed(cfg, seed)  # pre-training is task-agnostic
-        if run_is_complete(pdir):
+        if _reused(cfg, kind, "pretrain", pdir, pc, force):
+            pass
+        elif run_is_complete(pdir):
             check_done_run(pdir, pc, force)
         else:
             seed_everything(seed)
             m = build_model(pc, reader.meta, kind)
             m.attach_decoders()
-            tr = WindowDataset(reader, "train", pc.data, pair_rho=pc.train.consistency_rho, seed=seed)
-            va = WindowDataset(reader, "val", pc.data, pair_rho=pc.train.consistency_rho, seed=seed)
+            kw = {"pair_rho": pc.train.consistency_rho, "seed": seed, "noise_types": pc.train.noise_types}
+            tr = WindowDataset(reader, "train", pc.data, **kw)
+            va = WindowDataset(reader, "val", pc.data, **kw)
             Trainer(pc, m, "pretrain", pdir, tr, va).fit(force=force)
         init_from = str(best_or_last(pdir))
     fdir = run_dir(c, kind, seed, f"finetune_{task}")
-    if run_is_complete(fdir):
+    if _reused(cfg, kind, f"finetune_{task}", fdir, c, force):
+        pass
+    elif run_is_complete(fdir):
         check_done_run(fdir, c, force)
     else:
         seed_everything(seed)
         m = build_model(c, reader.meta, kind, task)
-        tr = WindowDataset(reader, "train", c.data, task=task, seed=seed)
-        va = WindowDataset(reader, "val", c.data, task=task, seed=seed)
+        tc = c.train  # options A (augmentation, both models) and C (needs the clean copy, novel only)
+        tr = WindowDataset(reader, "train", c.data, task=task, seed=seed, augment_rho=tc.finetune_rho_max,
+                           noise_types=tc.noise_types, return_clean=kind == "novel" and tc.finetune_lam > 0)
+        va = WindowDataset(reader, "val", c.data, task=task, seed=seed)  # validation stays clean
         Trainer(c, m, "finetune", fdir, tr, va, init_from=init_from).fit(force=force)
     return fdir
 

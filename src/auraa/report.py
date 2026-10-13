@@ -14,6 +14,12 @@ from .evaluate import PAIRED_DIR, ResultCache
 from .metrics import holm
 
 COLORS = {"novel": "#1f6feb", "baseline": "#d1495b"}
+P_VALUES = {"p_le0", "p_holm"}  # metrics that happen to share the "p_" prefix of experiment parameters
+
+
+def param_cols(df: pd.DataFrame) -> list[str]:
+    """Experiment-parameter columns (``p_<name>``), excluding the p-value metrics."""
+    return [c for c in df.columns if c.startswith("p_") and c not in P_VALUES]
 # Diagnostic columns reported per experiment besides AUROC/AUPRC.
 EXTRA = {"attention": ["token_share_ehr", "ehr_mass_mean", "ehr_mass_ratio_mean"],
          "reliability": ["r_detect_auroc", "r_mean_clean", "r_mean_corrupt"]}
@@ -30,7 +36,7 @@ def _records_table(records: list[dict]) -> pd.DataFrame:
         rows.append(row)
     df = pd.DataFrame(rows)
     if len(df):  # older checkpoints may have cells too: keep the newest per cell identity
-        ident = ["exp", "model", "seed", "task"] + [c for c in df.columns if c.startswith("p_")]
+        ident = ["exp", "model", "seed", "task"] + param_cols(df)
         df = df.sort_values("created").groupby(ident, dropna=False).tail(1)
     return df
 
@@ -43,7 +49,7 @@ def load_paired(results_dir: str | Path) -> pd.DataFrame:
     """Paired novel-vs-baseline comparisons (one row per task / cell; ``seed`` = the seeds used, e.g. "0+1+2")."""
     df = _records_table(ResultCache(Path(results_dir) / PAIRED_DIR).all_records())
     if len(df):  # a newer comparison (e.g. more seeds) supersedes the older one for the same cell
-        ident = ["exp", "task"] + [c for c in df.columns if c.startswith("p_")]
+        ident = ["exp", "task"] + param_cols(df)
         df = df.sort_values("created").groupby(ident, dropna=False).tail(1)
         # many cells are tested per task: Holm-adjust the one-sided p-values within each task's family
         if "p_le0" in df:
@@ -59,7 +65,7 @@ def _fmt_p(p: float, n_boot) -> str:
 
 
 def _paired_table(e: pd.DataFrame) -> pd.DataFrame:
-    keys = [c for c in e.columns if c.startswith("p_") and e[c].notna().any()]
+    keys = [c for c in param_cols(e) if e[c].notna().any()]
     rows = []
     for _, r in e.iterrows():
         row = {c.removeprefix("p_"): r[c] for c in keys}
@@ -77,7 +83,7 @@ def _paired_table(e: pd.DataFrame) -> pd.DataFrame:
 
 def _summary_table(e: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
     """One row per (params, model): "mean ± std" over seeds; with one seed, the bootstrap 95% CI instead."""
-    keys = [c for c in e.columns if c.startswith("p_") and e[c].notna().any()] + ["model"]
+    keys = [c for c in param_cols(e) if e[c].notna().any()] + ["model"]
     rows = []
     for k, g in e.groupby(keys, dropna=False):
         row = dict(zip((c.removeprefix("p_") for c in keys), k if isinstance(k, tuple) else (k,)))

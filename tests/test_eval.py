@@ -110,6 +110,7 @@ def test_full_suite_and_cache_skip(suite_cfg):
     text = make_report(f"{cfg.results_dir}/{cfg.run_name}", f"{cfg.reports_dir}/{cfg.run_name}").read_text()
     assert all(f"### {e}" in text for e in ("clean", "noise", "channel", "gap", "attention", "reliability"))
     assert "Paired comparison" in text
+    assert "| le0" not in text and "| holm" not in text  # p-value metrics are not experiment parameters
 
 
 def test_retrained_checkpoint_invalidates_cells(suite_cfg):

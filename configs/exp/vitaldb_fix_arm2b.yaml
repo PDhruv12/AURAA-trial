@@ -1,0 +1,10 @@
+# Ablation 2b: does freezing the reliability path matter? Layer on top of arm 2 (run arm 2 first):
+#   uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml configs/exp/vitaldb_fix_arm2.yaml configs/exp/vitaldb_fix_arm2b.yaml
+# novel:    arm 2's pre-training (with B) + fine-tuning with A, r NOT frozen
+# baseline: arm 2's baseline (augmented fine-tuning), reused as-is
+# Compare with arm 2 (identical except freezing) -> effect of freezing.
+run_name: vitaldb_fix_arm2b
+train:
+  freeze_reliability: false
+  pretrain_from: {novel: vitaldb_fix_arm2, baseline: vitaldb}
+  kind_from: {baseline: vitaldb_fix_arm2}

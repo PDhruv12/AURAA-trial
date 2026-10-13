@@ -7,7 +7,7 @@ import torch
 from torch.utils.data import Dataset
 
 from ..config import DataCfg
-from .noise import NoiseSpec, corrupt, noise_rng
+from .noise import NOISE_TYPES, NoiseSpec, corrupt, noise_rng
 from .store import EHR_LAB, EHR_MED, EHR_TEXT
 
 # Which samples to use, by available modality (spec 5.2.4 + MedFuse-style paired/partial reporting).
@@ -30,6 +30,9 @@ class WindowDataset(Dataset):
       noise=NoiseSpec(...)       fixed, deterministic eval-time corruption
       pair_rho=(lo, hi)          pre-training: also return a noisy copy (random rho, deterministic per
                                  (seed, epoch, sample)) for the consistency loss; "wave" stays clean
+      augment_rho=max            fine-tuning augmentation: "wave" itself is corrupted (rho ~ U[0, max],
+                                 deterministic per (seed, epoch, sample)); ``return_clean`` adds "wave_clean"
+      noise_types=(...)          corruption types used by pair / augmentation (held-out types stay unseen)
       drop_channels=[...]        channels removed: their tokens are marked invalid (never attended)
       drop_ehr                   EHR modality removed
       ehr_gap_h                  long-gap stress: drop EHR events from the last ``ehr_gap_h`` hours
@@ -38,7 +41,8 @@ class WindowDataset(Dataset):
     def __init__(self, reader, split: str, cfg: DataCfg, task: str | None = None, subset: str = "all",
                  noise: NoiseSpec | None = None, pair_rho: tuple[float, float] | None = None,
                  drop_channels: list[str] | None = None, drop_ehr: bool = False, ehr_gap_h: float = 0.0,
-                 seed: int = 0):
+                 seed: int = 0, augment_rho: float = 0.0, return_clean: bool = False,
+                 noise_types: tuple[str, ...] | list[str] | None = None):
         meta = reader.meta
         assert list(meta["channels"]) == list(cfg.channels), (meta["channels"], cfg.channels)
         ix = reader.index
@@ -48,6 +52,8 @@ class WindowDataset(Dataset):
             keep &= ix[self.label_cols].notna().all(axis=1).to_numpy()
         self.r, self.cfg, self.idx = reader, cfg, ix.index[keep].to_numpy()
         self.noise, self.pair_rho = noise, pair_rho
+        self.augment_rho, self.return_clean = augment_rho, return_clean
+        self.noise_types = tuple(noise_types) if noise_types else NOISE_TYPES
         self.drop_ch = np.array([c in (drop_channels or []) for c in meta["channels"]])
         self.drop_ehr, self.ehr_gap_s = drop_ehr, ehr_gap_h * 3600
         self.seed, self.epoch = seed, 0
@@ -77,6 +83,8 @@ class WindowDataset(Dataset):
             out = {"wave": z, "wave_valid": np.zeros((C, P), bool), "corrupt_mask": np.zeros((C, P), bool)}
             if self.pair_rho is not None:
                 out.update(wave_noisy=z, noisy_mask=out["corrupt_mask"])
+            if self.return_clean:
+                out["wave_clean"] = z
             return out
         wave = wave[:, : P * L]
         valid = (np.isnan(wave).reshape(C, P, L).mean(-1) < 0.5) & ~self.drop_ch[:, None]  # gaps -> invalid
@@ -85,10 +93,17 @@ class WindowDataset(Dataset):
         if self.noise is not None and self.noise.rho > 0:
             rng = noise_rng(self.noise.seed, sidx, self.noise.rho, self.noise.noise_type)
             wave, cmask = corrupt(clean, L, self.noise.rho, self.noise.noise_type, rng, ch_std, fs)
+        elif self.augment_rho > 0:
+            rng = np.random.default_rng([self.seed, self.epoch, sidx, 7])
+            wave, cmask = corrupt(clean, L, float(rng.uniform(0, self.augment_rho)), "mixed", rng, ch_std, fs,
+                                  self.noise_types)
         out = {"wave": self._norm(wave), "wave_valid": valid, "corrupt_mask": cmask & valid}
+        if self.return_clean:
+            out["wave_clean"] = self._norm(clean)
         if self.pair_rho is not None:
             rng = np.random.default_rng([self.seed, self.epoch, sidx, 11])
-            noisy, nmask = corrupt(clean, L, float(rng.uniform(*self.pair_rho)), "mixed", rng, ch_std, fs)
+            noisy, nmask = corrupt(clean, L, float(rng.uniform(*self.pair_rho)), "mixed", rng, ch_std, fs,
+                                   self.noise_types)
             out.update(wave_noisy=self._norm(noisy), noisy_mask=nmask & valid)
         return out
 
@@ -122,7 +137,8 @@ class WindowDataset(Dataset):
 def collate(batch: list[dict]) -> dict:
     """Stack waves; pad EHR to the longest sequence in the batch (possibly 0) with a validity mask."""
     out = {k: torch.from_numpy(np.stack([b[k] for b in batch]))
-           for k in ("wave", "wave_valid", "corrupt_mask", "wave_noisy", "noisy_mask", "y") if k in batch[0]}
+           for k in ("wave", "wave_valid", "corrupt_mask", "wave_noisy", "noisy_mask", "wave_clean", "y")
+           if k in batch[0]}
     out["sample_idx"] = torch.tensor([b["sample_idx"] for b in batch])
     out["subject_id"] = torch.tensor([b["subject_id"] for b in batch])
     B, M, D = len(batch), max(len(b["ehr_code"]) for b in batch), batch[0]["ehr_text"].shape[1]

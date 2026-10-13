@@ -15,6 +15,10 @@ the same encoder pass, so the model can use either modality to fill in the other
                  (an abnormal lab if any, else the most recent event) from the older history only. A sample
                  with no recent event or no older history falls back to ``random``
 
+Optional (user-requested, off by default): ``train.r_weight`` adds a supervised loss on the reliability r of
+the noisy copy (option B, ``reliability_targets``); ``finetune_loss`` can keep the consistency term during
+fine-tuning (option C).
+
 Wave targets are the clean raw patches (MSE). EHR targets are the event code (cross-entropy), the
 z-scored value for labs (MSE) and the text embedding for notes (1 - cosine).
 """
@@ -33,6 +37,43 @@ from .models.novel import NovelModel
 def task_loss(logits: torch.Tensor, batch: dict) -> torch.Tensor:
     """BCE over the task's label columns: logits and batch["y"] are both [B, n_labels]."""
     return F.binary_cross_entropy_with_logits(logits, batch["y"].to(logits.dtype))
+
+
+def finetune_loss(model: EncoderModel, batch: dict, cfg: Config) -> dict[str, torch.Tensor]:
+    """Task BCE; with ``train.finetune_lam`` > 0 (novel, option C) plus the consistency term between the clean
+    and the (augmented) input window, so fine-tuning keeps the noise invariance pre-training built."""
+    logits, _ = model(batch)
+    out = {"task": task_loss(logits.float(), batch)}
+    out["loss"] = out["task"]
+    if isinstance(model, NovelModel) and cfg.train.finetune_lam > 0 and "wave_clean" in batch:
+        z_noisy = model.wearable_branch(batch, "wave")["z"]
+        z_clean = model.wearable_branch(batch, "wave_clean")["z"]
+        out["consistency"] = F.mse_loss(z_noisy.float(), z_clean.float())
+        out["loss"] = out["loss"] + cfg.train.finetune_lam * out["consistency"]
+    return out
+
+
+def reliability_targets(batch: dict, clip: float) -> tuple[torch.Tensor, torch.Tensor]:
+    """Targets for supervising r on the noisy copy (option B): 0 = injected corruption, 1 = clean.
+
+    Returns (target, weight), both [B, C*P]. Tokens that already look like REAL artifacts in the clean window
+    (clipped glitch values, or a flat patch) get no target unless we corrupted them: calling them "reliable"
+    would teach r to trust real artifacts. Invalid (missing) tokens get no target either.
+    """
+    B, C, P = batch["wave_valid"].shape
+    x = batch["wave"].reshape(B, C, P, -1)
+    real_artifact = (x.abs() >= clip - 1e-3).any(-1) | (x.std(-1) < 1e-2)
+    injected = batch["noisy_mask"]
+    target = (~injected).float()
+    weight = (batch["wave_valid"] & (injected | ~real_artifact)).float()
+    return target.reshape(B, C * P), weight.reshape(B, C * P)
+
+
+def reliability_loss(r: torch.Tensor, target: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    """Weighted binary cross-entropy on r in float32 (F.binary_cross_entropy is not allowed under autocast)."""
+    r = r.float().clamp(1e-6, 1 - 1e-6)
+    bce = -(target * torch.log(r) + (1 - target) * torch.log(1 - r))
+    return (bce * weight).sum() / weight.sum().clamp(min=1)
 
 
 def _pick(names: list[str], probs: list[float]) -> str:
@@ -148,11 +189,16 @@ def pretrain_loss(model: EncoderModel, batch: dict, cfg: Config) -> dict[str, to
         out["ehr"] = e["ehr_code"] + e["ehr_value"] + e["ehr_text"]
         total = total + mc.ehr_weight * out["ehr"]
 
-    if isinstance(model, NovelModel) and tc.lam > 0 and "wave_noisy" in batch:
-        # spec 3.5: || Z_wearable(X) - Z_wearable(X_noisy) ||^2  (gradient flows through both branches)
-        z_clean = model.wearable_branch(batch, "wave")["z"]
-        z_noisy = model.wearable_branch(batch, "wave_noisy")["z"]
-        out["consistency"] = F.mse_loss(z_noisy, z_clean)
-        total = total + tc.lam * out["consistency"]
+    if isinstance(model, NovelModel) and (tc.lam > 0 or tc.r_weight > 0) and "wave_noisy" in batch:
+        noisy = model.wearable_branch(batch, "wave_noisy")
+        if tc.lam > 0:
+            # spec 3.5: || Z_wearable(X) - Z_wearable(X_noisy) ||^2  (gradient flows through both branches)
+            z_clean = model.wearable_branch(batch, "wave")["z"]
+            out["consistency"] = F.mse_loss(noisy["z"], z_clean)
+            total = total + tc.lam * out["consistency"]
+        if tc.r_weight > 0:  # option B: r learns which tokens of the noisy copy we corrupted
+            target, weight = reliability_targets(batch, cfg.data.wave_clip)
+            out["reliability"] = reliability_loss(noisy["r"], target, weight)
+            total = total + tc.r_weight * out["reliability"]
     out["loss"] = total
     return out

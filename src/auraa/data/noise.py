@@ -36,8 +36,10 @@ def _motion_sos(fs: float) -> np.ndarray:
 
 
 def corrupt(wave: np.ndarray, patch_len: int, rho: float, noise_type: str, rng: np.random.Generator,
-            ch_std: np.ndarray, fs: float) -> tuple[np.ndarray, np.ndarray]:
-    """Return (corrupted copy of wave [C, T], bool mask [C, P] of corrupted cells)."""
+            ch_std: np.ndarray, fs: float, types: tuple[str, ...] = NOISE_TYPES) -> tuple[np.ndarray, np.ndarray]:
+    """Return (corrupted copy of wave [C, T], bool mask [C, P] of corrupted cells).
+
+    ``noise_type="mixed"`` draws each cell's type from ``types`` (training can hold some types out)."""
     C, T = wave.shape
     P = T // patch_len
     mask = np.zeros((C, P), dtype=bool)
@@ -51,7 +53,7 @@ def corrupt(wave: np.ndarray, patch_len: int, rho: float, noise_type: str, rng: 
     for cell in cells:
         c, p = divmod(int(cell), P)
         sl = slice(p * patch_len, (p + 1) * patch_len)
-        kind = noise_type if noise_type != "mixed" else NOISE_TYPES[rng.integers(len(NOISE_TYPES))]
+        kind = noise_type if noise_type != "mixed" else types[rng.integers(len(types))]
         s = float(ch_std[c])
         if kind == "motion":
             z = sosfilt(_motion_sos(fs), rng.normal(0, 1, patch_len + 200))[200:]
