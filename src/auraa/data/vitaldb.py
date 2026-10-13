@@ -156,7 +156,7 @@ def map_1hz(abp: np.ndarray, fs: float) -> np.ndarray:
     with warnings.catch_warnings():  # all-NaN seconds (no arterial signal) -> NaN, silently
         warnings.simplefilter("ignore", RuntimeWarning)
         m = np.nanmean(x, axis=1)
-    m = pd.Series(m).rolling(2, min_periods=1).mean().to_numpy()
+    m = pd.Series(m).rolling(2, min_periods=1).mean().to_numpy(copy=True)  # writable (pandas 3: read-only views)
     m[(m < MAP_PLAUSIBLE[0]) | (m > MAP_PLAUSIBLE[1])] = np.nan
     return m
 

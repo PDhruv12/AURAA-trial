@@ -316,3 +316,6 @@ Update this file at the end of every phase: status, what exists, deviations, how
 - **Current-MAP reference** (`evaluate.current_map_cells`; user-requested, logged under "Spec deviations"): hypotension tasks only, cached as `clean` cells with model `current_map`. It runs on the 20-case dry store; with 7 test windows from one patient the numbers aren't meaningful. Test: `test_current_map_reference`.
 - **Why labels and not the raw value:** the hypotension label *is* the future MAP, thresholded the standard way (event = MAP < 65 for ≥ 1 min). Regressing MAP would be a different, spec-changing task, dominated by normal-range minutes. AKI is defined relative to baseline creatinine (KDIGO). Possible later: future MAP as an auxiliary regression target.
 
+- **GPU-box fix (pandas):** `uv.lock` had resolved two pandas versions, 2.3.3 and 3.0.6, depending on which extras were synced. On pandas 3, `Series.to_numpy()` can return a read-only array, and `vitaldb.map_1hz` wrote into it ("assignment destination is read-only"). Fixed in two places:
+  - `to_numpy(copy=True)` in `map_1hz`;
+  - `pandas>=2.1,<3` in `pyproject.toml`, so every machine and extra combination now gets the same tested 2.3.3.
