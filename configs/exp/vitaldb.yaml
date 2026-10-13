@@ -1,0 +1,23 @@
+# VitalDB prototype run (GPU box). Open access; data still lives in ../dataset_private (relative to the repo root).
+#   uv sync --extra cuda --extra mimic --extra vitaldb
+#   uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml
+# Tasks: hypo5 / hypo10 / hypo15 (hypotension onset) and aki (post-op KDIGO AKI). 3,000 cases, downloaded once
+# into cache_dir/raw; rebuilding the store (other horizons/stride/labels) needs no network.
+run_name: vitaldb
+runs_dir: ../dataset_private/vitaldb/runs
+results_dir: ../dataset_private/vitaldb/results
+reports_dir: ../dataset_private/vitaldb/reports
+data:
+  source: vitaldb
+  store_dir: ../dataset_private/vitaldb/store
+  channels: [ECG, PPG, ABP]
+  ehr_lookback_h: 336            # pre-op labs are often days before surgery
+  max_M: 256                     # median ~85, max ~240 events per sample; 64 dropped the pre-op creatinine in ~half
+  vitaldb:
+    cache_dir: ../dataset_private/vitaldb
+    max_cases: 3000
+    hypo_horizons_min: [5, 10, 15]
+    hypo_stride_s: 300
+    workers: 8
+model:
+  rope_max_period_s: 1209600     # 14 days, so CT-RoPE resolves the long lookback

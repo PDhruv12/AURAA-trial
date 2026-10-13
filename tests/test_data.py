@@ -4,8 +4,8 @@ import torch
 
 from auraa.data.dataset import WindowDataset, collate
 from auraa.data.noise import NoiseSpec, corrupt, noise_rng
-from auraa.data.store import EHR_LAB, check_disjoint
-from auraa.data.synthetic import SyntheticGenerator, SyntheticSource, assign_subject_splits
+from auraa.data.store import EHR_LAB, assign_subject_splits, check_disjoint
+from auraa.data.synthetic import SyntheticGenerator, SyntheticSource
 
 
 def test_subject_splits_disjoint_and_complete(tiny_src):

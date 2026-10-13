@@ -10,6 +10,8 @@ experiment cell:
   attention    token-drowning analysis: attention mass flowing to EHR           (paired samples)
   reliability  novel only: does r_i flag the injected corruption?               (samples with waveform)
 
+Hypotension tasks also get a no-model reference row in ``clean``: ``current_map`` (score = -current MAP).
+
 Metrics are AUROC / AUPRC (macro over labels for multi-label tasks) with patient-level bootstrap
 95% CIs. Each cell's result is cached as one JSON keyed by (cell, seed, checkpoint SHA256, eval
 config), so re-running skips finished cells and a retrained checkpoint invalidates its old ones. The
@@ -32,7 +34,7 @@ import torch
 from sklearn.metrics import roc_auc_score
 from torch.utils.data import DataLoader
 
-from .config import LOCATION_KEYS, Config
+from .config import Config, without_paths
 from .data import open_source, task_names
 from .data.dataset import WindowDataset, collate
 from .data.noise import NoiseSpec
@@ -193,8 +195,8 @@ def cell_dataset(cfg: Config, reader, task: str, exp: str, params: dict) -> Wind
 def eval_hash(cfg: Config, task: str) -> str:
     d = cfg.to_dict()
     # eval.batch_size matters: the attention cell analyses the first attn_batches * batch_size samples
-    data = {k: v for k, v in d["data"].items() if not f"data.{k}".startswith(LOCATION_KEYS) and k != "mimic3"}
-    payload = {"data": data, "task": task,
+    # every data setting that can change samples or labels counts; locations (paths) do not
+    payload = {"data": without_paths(d["data"]), "task": task,
                "noise_seed": cfg.eval.noise_seed, "attn_batches": cfg.eval.attn_batches,
                "batch_size": cfg.eval.batch_size, "n_boot": cfg.eval.n_boot, "v": 4}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:12]
@@ -256,7 +258,59 @@ def evaluate_all(cfg: Config, kinds=KINDS, overwrite: bool = False, force: bool 
                     print(f"[eval] {task} {kind} seed{seed} {exp} {params} n={len(y)} auroc={metrics['auroc']:.4f}",
                           flush=True)
         compare_task(cfg, cache, task, eh, shas, overwrite)
+        new += current_map_cells(cfg, reader, cache, task, eh, overwrite)
     print(f"[eval] {new} new cells computed")
+    return new
+
+
+CURRENT_MAP = "current_map"
+MAP_PLAUSIBLE = (20.0, 200.0)
+
+
+def current_map(abp: np.ndarray | None, fs: float, seconds: float = 60.0) -> float:
+    """Mean arterial pressure over the last ``seconds`` of the window (NaN if mostly missing or implausible)."""
+    if abp is None:
+        return float("nan")
+    x = abp[-int(seconds * fs):].astype(np.float64)
+    if np.isfinite(x).mean() < 0.5:
+        return float("nan")
+    m = float(np.nanmean(x))
+    return m if MAP_PLAUSIBLE[0] <= m <= MAP_PLAUSIBLE[1] else float("nan")
+
+
+def current_map_cells(cfg: Config, reader, cache: ResultCache, task: str, eh: str, overwrite: bool = False) -> int:
+    """Reference row for hypotension tasks: no model, score = -(current MAP), i.e. lower pressure = higher risk.
+
+    Shows how much the models add beyond reading the current blood-pressure level. Same test samples, subsets
+    and patient-level bootstrap as the models' ``clean`` cells. Samples without a usable arterial signal get
+    the median score (uninformative); ``n_with_map`` reports how many had one.
+    """
+    channels = list(reader.meta["channels"])
+    if not task.startswith("hypo") or "ABP" not in channels:
+        return 0
+    a, labels, new = channels.index("ABP"), reader.meta["tasks"][task], 0
+    for subset in cfg.eval.subsets:
+        p = {"subset": subset, "task": task}
+        key = ("clean", CURRENT_MAP, 0, p, "none", eh)
+        if not overwrite and cache.get(*key) is not None:
+            continue
+        ds = WindowDataset(reader, "test", cfg.data, task=task, subset=subset)
+        y, maps, groups = [], [], []
+        for sidx in ds.idx:
+            wave, _, row = reader.get(int(sidx))
+            y.append([row[c] for c in labels])
+            groups.append(int(row["subject_id"]))
+            maps.append(current_map(None if wave is None else wave[a], cfg.data.sample_rate))
+        y, score, groups = np.asarray(y, np.float64).reshape(-1, len(labels)), -np.asarray(maps), np.asarray(groups)
+        n_map = int(np.isfinite(score).sum())
+        if n_map:
+            score = np.where(np.isfinite(score), score, np.nanmedian(score))
+        metrics = task_metrics(y, np.repeat(score[:, None], len(labels), 1)) if n_map else \
+            {"auroc": float("nan"), "auprc": float("nan")}
+        if n_map:
+            metrics.update(bootstrap_ci(y, np.repeat(score[:, None], len(labels), 1), groups, cfg.eval.n_boot))
+        cache.put(*key, metrics, {"n": len(y), "n_with_map": n_map, "n_subjects": len(np.unique(groups))})
+        new += 1
     return new
 
 

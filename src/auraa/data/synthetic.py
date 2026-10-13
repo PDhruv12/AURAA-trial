@@ -25,21 +25,13 @@ import pandas as pd
 from scipy.ndimage import uniform_filter1d
 
 from ..config import DataCfg
-from .store import EHR_LAB, EHR_MED, EHR_TEXT, EHREvents, NormStats, WindowRecord, check_disjoint
+from .store import EHR_LAB, EHR_MED, EHR_TEXT, EHREvents, NormStats, WindowRecord, assign_subject_splits, check_disjoint
 
 TASKS = {"binary": ["y_binary"], "multilabel": ["y_hypo", "y_arrhythmia"]}
 
 LAB_LACTATE = 0
 MED_VASOPRESSOR = 0
 MED_ANTIARRHYTHMIC = 1
-
-
-def assign_subject_splits(subject_ids, fracs: tuple[float, float, float], seed: int) -> dict[int, str]:
-    """Random subject-level split (before any windowing)."""
-    subjects = np.array(sorted({int(s) for s in subject_ids}))
-    np.random.default_rng(seed).shuffle(subjects)
-    n_train, n_val = round(fracs[0] * len(subjects)), round(fracs[1] * len(subjects))
-    return {int(s): "train" if i < n_train else "val" if i < n_train + n_val else "test" for i, s in enumerate(subjects)}
 
 
 def _gauss(x, mu, amp, w):

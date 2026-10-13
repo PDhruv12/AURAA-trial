@@ -44,6 +44,8 @@ Evaluation cells, all on the test split, for each task / seed / model:
 
 Metrics are AUROC/AUPRC (macro over labels for phenotyping) with patient-level bootstrap 95% CIs.
 
+Hypotension tasks also get a no-model reference row in `clean`: **`current_map`**. Its score is −(mean arterial pressure over the last 60 s of the input window), so lower pressure means higher risk. It shows how much the models add beyond the current blood-pressure level.
+
 **Synthetic data is for testing only.** It is generated on the fly from (seed, subject, window), and nothing is written to disk. It exists so the tests and the smoke run can exercise every code path. No real results come from it.
 
 ### Pre-training objective
@@ -111,6 +113,31 @@ uv run auraa suite       --config configs/base.yaml configs/exp/mimic3.yaml
 
 The adapter is tested on a fake benchmark, waveform and clinical layout (`tests/test_mimic3.py`). It has not yet been run on the real data.
 
+## VitalDB (prototype data: open access, intra-operative)
+
+This is the data for the small prototype. MIMIC-III stays for the final model. Tasks and label definitions (`data/vitaldb.py`):
+
+| task | label | prediction time t\* |
+|---|---|---|
+| `hypo5` / `hypo10` / `hypo15` | hypotension **onset**: MAP < 65 mmHg for ≥ 60 s starting within the next 5/10/15 min. No label if MAP was already < 65 in the 60 s before t\*, or if MAP is mostly missing. MAP is a 2-s mean of the arterial waveform; implausible values are ignored for labelling only. | every 5 min during surgery (cases with an arterial line) |
+| `aki` | post-op AKI (KDIGO creatinine): rise ≥ 0.3 mg/dL within 48 h, or ≥ 1.5× baseline within 7 days. Baseline is the last pre-op creatinine. No label without a post-op value. | end of surgery |
+
+**Inputs:**
+- **Waveform:** the 5 minutes of ECG II / PLETH / arterial pressure ending at t\*, at 100 Hz.
+- **EHR:** labs known by t\* (lookback 14 days), plus drug infusion rates as numeric events (start, stop, or a rate change ≥ 50%). Up to 256 events per sample (`max_M`), because 64 would drop the pre-op creatinine.
+
+**Cohort and split:**
+- A fixed subset of 3,000 cases (`max_cases`), sampled by patient and saved as a list.
+- Train/val/test split by patient.
+- Each case is **downloaded once** into `cache_dir/raw/`. Changing horizons, stride or labels rebuilds the store without network.
+
+```bash
+uv sync --extra cuda --extra mimic --extra vitaldb
+uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml                          # GPU box: 3,000 cases
+uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml configs/exp/vitaldb_dry.yaml   # laptop: 20 cases
+```
+Everything is written under `../dataset_private/vitaldb` (`vitaldb_dry` for the dry run).
+
 ## Layout
 
 ```
@@ -120,6 +147,7 @@ src/auraa/
   data/
     store.py        shared data contract + on-disk store (one part per subject)
     mimic3.py       MIMIC-III benchmark + matched waveforms -> store
+    vitaldb.py      VitalDB (hypotension onset, post-op AKI) -> store; per-case download cache
     synthetic.py    test-only synthetic source (in memory)
     dataset.py      PyTorch dataset: subsets, noise, channel/EHR drops, collate
     noise.py        waveform corruption (motion / flatline / drift)
@@ -135,6 +163,6 @@ src/auraa/
   metrics.py        predict, AUROC/AUPRC, patient-level bootstrap
   report.py         tables + plots from the result cache
   utils.py          seeding, atomic writes, device, CSV log
-configs/            base.yaml (spec-size), exp/mimic3.yaml, exp/smoke.yaml
-tests/              one file per area (data, layers, models, masking, train, eval, mimic3)
+configs/            base.yaml (spec-size), exp/{mimic3,vitaldb,vitaldb_dry,smoke}.yaml
+tests/              one file per area (data, layers, models, masking, train, eval, mimic3, vitaldb)
 ```

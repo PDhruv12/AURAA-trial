@@ -19,14 +19,16 @@ Update this file at the end of every phase: status, what exists, deviations, how
 | R3. CT-RoPE in the naive pass (requested deviation) | ✅ done | `uv run pytest` (93 tests) |
 | R4. Review fixes: masking, config checks, evaluation statistics | ✅ done | `uv run pytest` (99 tests) |
 | R5. Follow-ups to the R4 review | ✅ done | `uv run pytest` |
+| R7. VitalDB prototype data (hypotension onset, post-op AKI) | ✅ done | `uv run pytest` (116 tests) + 20-case dry run |
 
 > The phase logs below are history; file names in them predate the R2 restructure (mapping in Revision 2).
-> **Current state = Revision 5.** Phase 8 (MIMIC-IV) is superseded: the real data is MIMIC-III.
+> **Current state = Revision 7.** Phase 8 (MIMIC-IV) is superseded: the real data is MIMIC-III.
 
 ## Spec deviations (user-requested)
 
 | Date | Deviation from Spec.md | Requested change | How to get the spec-literal behaviour |
 |---|---|---|---|
+| 2026-10-13 | **Extra evaluation reference (beyond the spec's novel-vs-baseline comparison):** for hypotension tasks, a no-model `current_map` row in `clean` with score = −(MAP over the last 60 s of the input window), the same test samples and the same patient bootstrap. It shows whether the models add more than the current blood-pressure level. | "add MAP" | Ignore the `current_map` rows |
 | 2026-10-12 | **Naive pass (§3.2.1) uses CT-RoPE instead of a linear temporal embedding.** Naive queries sit at the same equidistant anchor times as Pass 2; `LinearTimeEmbedding` is removed. Reason: with a linear time term, attention logits are ~linear in t, so a naive latent can't focus on its own neighbourhood and the reliability predictor's "temporally nearest Z_naive latent" (§3.2.2) was effectively a global summary. | "Lets do B and remove LinearTimeEmbedding" | No switch kept (removed on request) |
 | 2026-10-12 | Pre-training masking. §3.5 has MAE on (waveform) tokens only. Added waveform `channel` and `block` masking, plus EHR `random` (15%) and `anchor` masking with an EHR reconstruction loss. | "I want the diff masking strategies" | `train.mask.wave_strategies=[random] train.mask.wave_probs=[1.0] train.mask.ehr_weight=0` |
 
@@ -38,6 +40,12 @@ Update this file at the end of every phase: status, what exists, deviations, how
 - 5 fusion layers (≈1.8M params; the spec targets ≈2M).
 - The baseline's learned time embedding uses signed-log time buckets.
 - Both models get the same pre-training (spec §5 "identical conditions").
+- **VitalDB tasks** (spec §2.4: tasks configurable by dataset):
+  - `hypo5`/`hypo10`/`hypo15` = hypotension **onset**: MAP < 65 for ≥ 60 s, excluding already-hypotensive prediction times;
+  - `aki` = KDIGO creatinine criteria.
+  - Labels are ours, with these fixed definitions. Mortality was left out (57 deaths in 6,388 cases), and MINS too (VitalDB has no troponin).
+  - Lab `dt` is taken as the time the result was available.
+- Drug infusion rates are numeric EHR events (start, stop, rate change ≥ 50%), using the same value path as labs. Target-controlled pumps change rate continuously, so every change would flood the event limit.
 - The anchor masking "significant event" rule is label-agnostic: the most recent lab with |z| ≥ 2 in the last `anchor_horizon_h` before t*, else the most recent event. The horizon is measured from t* (= `window_s` on the `ehr_t` axis). A sample with no older event to predict from falls back to random EHR masking, so anchor never hides the whole EHR.
 - Tasks are the MIMIC-III benchmark's (spec §2.4 lists "24-hour decompensation/mortality" and "phenotyping / multi-label" as configurable examples).
 - **Long-gap stress on real data:** hide EHR events from the last *h* hours (`eval.gap_hours`), so the prediction must rely on older history.
@@ -271,3 +279,40 @@ Update this file at the end of every phase: status, what exists, deviations, how
 ## Revision 6 (2026-10-12): GPU resume fix
 - First run on the GPU box: every resume failed with `TypeError: RNG state must be a torch.ByteTensor`. `last.pt` was loaded with `map_location=<cuda>`, which moved the saved RNG states to the GPU. The fix is to load resume checkpoints on CPU (model and optimizer state still go to the model's device via `load_state_dict`) and to force CPU in `utils.set_rng_state`.
 - The tests now run on CPU (`device=cpu` in `tiny_config`), because the exact-resume tests compare weights bit for bit and CUDA kernels aren't guaranteed deterministic.
+
+## Revision 7 (2026-10-13): VitalDB prototype data
+- **Why:** this ~2M-parameter model only tests ideas. VitalDB is open access (no credential wait) and has the inputs in our form. MIMIC-III and MC-MED stay for the final model.
+- **`data/vitaldb.py`:**
+  - The public cases, labs and track tables are cached as parquet.
+  - A fixed subset of `max_cases` (3,000) is sampled by patient with a seed. The list is saved, and changing the size or seed is refused.
+  - **Each case is downloaded once** (`.vital` file opened once through the `vitaldb` package) into `cache_dir/raw/<caseid>.npz`: 100 Hz float16 waveforms plus sparse drug events. Store rebuilds are offline.
+  - The store is built per patient, in parallel and resumable (as for MIMIC-III). The split is by patient.
+- **Checked against the real API before building:**
+  - track names and counts (ECG II 6,355, PLETH 6,157, ART 3,645 cases);
+  - signal row 0 = case-table time 0;
+  - 34 lab names, no troponin;
+  - KDIGO AKI 290/4,270 (6.8%).
+- **Wiring:**
+  - `VitaldbCfg`; source `vitaldb` in `data/__init__.py`;
+  - `configs/exp/vitaldb.yaml` (3,000 cases, `ehr_lookback_h: 336`, CT-RoPE max period 14 days);
+  - `configs/exp/vitaldb_dry.yaml` (laptop: 20 cases, tiny model, separate paths);
+  - extra `vitaldb`.
+- `assign_subject_splits` moved to `data/store.py`. `eval_hash` now keeps every data setting except paths (`config.without_paths`), so label-definition changes invalidate cached cells.
+- **Tests:** `tests/test_vitaldb.py` (13), no network:
+  - hypotension onset, horizon, too-short dips, already-low, missing MAP;
+  - both KDIGO rules, the 48 h / 7 d limits, baseline fallback;
+  - EHR cut at t\*, a lab arriving mid-surgery, drug start/jitter/change/stop;
+  - a case without an arterial line;
+  - split by patient;
+  - **zero downloads on rebuild**;
+  - resume; parallel = sequential; fixed subset;
+  - models on every task.
+- **Laptop dry run on the real API** (20 cases, `vitaldb_dry.yaml`): data → pretrain → finetune (hypo10, aki) → 46 evaluation cells → report, exit 0.
+  - Prevalence: hypo5 2.8%, hypo10 4.3%, hypo15 7.4%; AKI 0/15 (expected 6.8%, too few cases to see it).
+  - All samples have both modalities, and ABP is present in hypotension windows.
+  - Raw cache is **~1.3 MB per case** (≈ 4 GB for 3,000; earlier estimate 15 GB). Store is ~176 KB per window.
+- **Finding 1: `max_M` 64 → 256 for VitalDB.** Samples have a median of ~85 and a maximum of ~240 EHR events, mostly intra-op blood gases plus drug changes. Keeping the 64 most recent **dropped the pre-op creatinine (the AKI baseline) in 6 of 11 AKI samples.** `max_M` is configurable in the spec (§2.2).
+- **Finding 2: memory.** With a 360 + 256 token sequence, one training step needs ~1 GB per 8 samples on CPU (dry-size model), so batch 32 was killed (out of memory) on the 7 GB laptop. `vitaldb_dry.yaml` uses batch 8. On the GPU box (spec-size model, batch 32) expect a few GB of GPU memory. If the GPU has < 16 GB and runs out, use `--set train.batch_size=16`.
+- **Current-MAP reference** (`evaluate.current_map_cells`; user-requested, logged under "Spec deviations"): hypotension tasks only, cached as `clean` cells with model `current_map`. It runs on the 20-case dry store; with 7 test windows from one patient the numbers aren't meaningful. Test: `test_current_map_reference`.
+- **Why labels and not the raw value:** the hypotension label *is* the future MAP, thresholded the standard way (event = MAP < 65 for ≥ 1 min). Regressing MAP would be a different, spec-changing task, dominated by normal-range minutes. AKI is defined relative to baseline creatinine (KDIGO). Possible later: future MAP as an auxiliary regression target.
+

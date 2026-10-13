@@ -63,6 +63,14 @@ class WindowRecord:
     labels: dict[str, float] = field(default_factory=dict)
 
 
+def assign_subject_splits(subject_ids, fracs: tuple[float, float, float], seed: int) -> dict[int, str]:
+    """Random subject-level split, decided before any windowing (sources without an official split)."""
+    subjects = np.array(sorted({int(s) for s in subject_ids}))
+    np.random.default_rng(seed).shuffle(subjects)
+    n_train, n_val = round(fracs[0] * len(subjects)), round(fracs[1] * len(subjects))
+    return {int(s): "train" if i < n_train else "val" if i < n_train + n_val else "test" for i, s in enumerate(subjects)}
+
+
 def check_disjoint(index_df: pd.DataFrame) -> None:
     """Raise if any subject appears in more than one split (spec 5.2.3)."""
     per_subject = index_df.groupby("subject_id")["split"].nunique()

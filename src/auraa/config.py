@@ -48,8 +48,30 @@ class Mimic3Cfg:
 
 
 @dataclass
+class VitaldbCfg:
+    """VitalDB (open, intra-operative): hypotension onset + post-op AKI. Fixed case subset, downloaded once."""
+
+    cache_dir: str = ""  # raw/<caseid>.npz signal cache + _cache/ tables and case list
+    tasks: list[str] = field(default_factory=lambda: ["hypo", "aki"])
+    hypo_horizons_min: list[int] = field(default_factory=lambda: [5, 10, 15])  # one task hypo<h> per horizon
+    hypo_stride_s: float = 300.0  # prediction times every k seconds during surgery
+    map_threshold: float = 65.0  # hypotension: MAP < threshold ...
+    hypo_min_s: float = 60.0  # ... for at least this long
+    channel_tracks: dict[str, str] = field(
+        default_factory=lambda: {"ECG": "SNUADC/ECG_II", "PPG": "SNUADC/PLETH", "ABP": "SNUADC/ART"})
+    drug_tracks: list[str] = field(default_factory=lambda: [
+        "Orchestra/PPF20_RATE", "Orchestra/RFTN20_RATE", "Orchestra/RFTN50_RATE", "Orchestra/PHEN_RATE",
+        "Orchestra/NEPI_RATE", "Orchestra/DOPA_RATE", "Orchestra/EPI_RATE", "Orchestra/VASO_RATE"])
+    drug_change_ratio: float = 0.5  # drug event at start / stop / a rate change of >= 50% (TCI pumps jitter)
+    max_cases: int = 3000  # 0 = all eligible cases
+    case_seed: int = 0
+    min_valid_frac: float = 0.5  # a window has a waveform if >= 1 channel is at least this complete
+    workers: int = 8
+
+
+@dataclass
 class DataCfg:
-    source: str = "mimic3"  # mimic3 (real, stored on disk) | synthetic (tests only; generated on the fly)
+    source: str = "mimic3"  # mimic3 | vitaldb (real, stored on disk) | synthetic (tests only; on the fly)
     store_dir: str = "data_store/mimic3"
     sample_rate: float = 100.0
     window_s: float = 300.0
@@ -60,10 +82,11 @@ class DataCfg:
     n_lab_feats: int = 32  # synthetic vocab sizes; the real store's meta carries its own
     n_med_types: int = 32
     ehr_lookback_h: float = 72.0
-    split_fracs: tuple[float, float, float] = (0.7, 0.15, 0.15)  # synthetic only; MIMIC uses benchmark splits
+    split_fracs: tuple[float, float, float] = (0.7, 0.15, 0.15)  # synthetic + vitaldb; MIMIC uses benchmark splits
     split_seed: int = 0
     synthetic: SyntheticCfg = field(default_factory=SyntheticCfg)
     mimic3: Mimic3Cfg = field(default_factory=Mimic3Cfg)
+    vitaldb: VitaldbCfg = field(default_factory=VitaldbCfg)
 
     @property
     def patch_len(self) -> int:
@@ -198,7 +221,7 @@ def _from_dict(cls, d: dict):
 
 
 _DATACLASSES = {
-    c.__name__: c for c in (SyntheticCfg, Mimic3Cfg, DataCfg, ModelCfg, MaskCfg, TrainCfg, EvalCfg, Config)
+    c.__name__: c for c in (SyntheticCfg, Mimic3Cfg, VitaldbCfg, DataCfg, ModelCfg, MaskCfg, TrainCfg, EvalCfg, Config)
 }
 
 
@@ -234,7 +257,13 @@ def _flatten(d: dict, prefix: str = "") -> dict:
 
 
 # Where data lives / how it was built on disk: may differ between machines without changing a checkpoint.
-LOCATION_KEYS = ("data.store_dir", "data.mimic3.")
+LOCATION_KEYS = ("data.store_dir", "data.mimic3.", "data.vitaldb.")
+
+
+def without_paths(d: dict) -> dict:
+    """Copy of a config dict without filesystem locations (keys ending in _dir/_root/_cache), recursively."""
+    return {k: without_paths(v) if isinstance(v, dict) else v for k, v in d.items()
+            if not k.endswith(("_dir", "_root", "_cache"))}
 
 
 def compat_diff(saved: dict, current: Config) -> list[str]:

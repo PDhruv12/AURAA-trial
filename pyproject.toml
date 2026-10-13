@@ -24,6 +24,7 @@ auraa = "auraa.cli:main"
 cpu = ["torch>=2.4"]
 cuda = ["torch>=2.4"]
 mimic = ["wfdb>=4.1", "polars>=1.0"]
+vitaldb = ["vitaldb>=1.4"]
 text = ["sentence-transformers>=3.0"]
 
 [dependency-groups]

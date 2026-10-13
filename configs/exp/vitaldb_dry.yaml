@@ -1,0 +1,34 @@
+# Laptop dry run: 20 cases only (~0.5-1 GB download), tiny model, CPU. Layer on top of vitaldb.yaml:
+#   uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml configs/exp/vitaldb_dry.yaml
+# Separate paths: never touches the full store / cache.
+run_name: vitaldb_dry
+device: cpu
+runs_dir: ../dataset_private/vitaldb_dry/runs
+results_dir: ../dataset_private/vitaldb_dry/results
+reports_dir: ../dataset_private/vitaldb_dry/reports
+data:
+  store_dir: ../dataset_private/vitaldb_dry/store
+  vitaldb:
+    cache_dir: ../dataset_private/vitaldb_dry
+    max_cases: 20
+    workers: 2
+model:
+  d: 64
+  k_wearable: 16
+  k_clinical: 8
+  n_fusion_layers: 2
+  rel_hidden: 64
+train:
+  batch_size: 8                  # max_M 256: ~1 GB per 8 samples on CPU; fits a 7 GB laptop
+  epochs: 2
+  pretrain_epochs: 1
+  warmup_steps: 20
+  num_workers: 0
+eval:
+  tasks: [hypo10, aki]
+  seeds: [0]
+  n_boot: 100
+  rhos: [0.0, 0.5]
+  noise_types: [mixed]
+  channel_drops: [[], [ABP]]
+  gap_hours: [0.0, 24.0]

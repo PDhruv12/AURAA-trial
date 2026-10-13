@@ -208,6 +208,9 @@ mimic = [
 text = [
     { name = "sentence-transformers" },
 ]
+vitaldb = [
+    { name = "vitaldb" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -230,9 +233,10 @@ requires-dist = [
     { name = "torch", marker = "extra == 'cpu'", specifier = ">=2.4", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "auraa", extra = "cpu" } },
     { name = "torch", marker = "extra == 'cuda'", specifier = ">=2.4", index = "https://download.pytorch.org/whl/cu128", conflict = { package = "auraa", extra = "cuda" } },
     { name = "tqdm", specifier = ">=4.66" },
+    { name = "vitaldb", marker = "extra == 'vitaldb'", specifier = ">=1.4" },
     { name = "wfdb", marker = "extra == 'mimic'", specifier = ">=4.1" },
 ]
-provides-extras = ["cpu", "cuda", "mimic", "text"]
+provides-extras = ["cpu", "cuda", "mimic", "vitaldb", "text"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3073,6 +3077,24 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e3/05/b17359e1cefb4f909b5e40b1b90a496d987258916dbbf88e842c729f510e/urllib3-2.8.0.tar.gz", hash = "sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63", size = 458972, upload-time = "2026-09-15T19:29:36.253Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl", hash = "sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3", size = 135717, upload-time = "2026-09-15T19:29:34.577Z" },
+]
+
+[[package]]
+name = "vitaldb"
+version = "1.7.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'extra-5-auraa-cpu' and extra == 'extra-5-auraa-cuda')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*' or (extra == 'extra-5-auraa-cpu' and extra == 'extra-5-auraa-cuda')" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' or (extra == 'extra-5-auraa-cpu' and extra == 'extra-5-auraa-cuda')" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'extra-5-auraa-cpu' and extra == 'extra-5-auraa-cuda')" },
+    { name = "pandas", version = "3.0.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or (extra == 'extra-5-auraa-cpu' and extra == 'extra-5-auraa-cuda')" },
+    { name = "requests" },
+    { name = "wfdb" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f4/1c/f48900276672017f7f72f3d2c0b94ac435c80fc0907ec663cedb6be76cf3/vitaldb-1.7.2.tar.gz", hash = "sha256:70e0ce784b13d52bbf6a315b742ab06d5ed0599b8b01f76182971a391dd64130", size = 67723, upload-time = "2026-06-08T04:10:46.252Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/51/97/940bf86430760cec92aa59e4e0159030b4fe174f35377e8df88bf8f8da44/vitaldb-1.7.2-py3-none-any.whl", hash = "sha256:9037b11ca172bf3a674275f1fd89db03a02c92e8c9eed15b6cf80b328cd2cb2e", size = 68910, upload-time = "2026-06-08T04:10:47.376Z" },
 ]
 
 [[package]]
