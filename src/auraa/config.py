@@ -78,6 +78,7 @@ class DataCfg:
     patch_s: float = 2.5
     channels: list[str] = field(default_factory=lambda: ["ECG", "PPG", "ABP"])
     max_M: int = 64
+    wave_clip: float = 20.0  # normalised waveform values are clipped to +-wave_clip (artifacts saturate)
     text_dim: int = 384
     n_lab_feats: int = 32  # synthetic vocab sizes; the real store's meta carries its own
     n_med_types: int = 32

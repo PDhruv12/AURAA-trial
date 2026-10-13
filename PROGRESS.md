@@ -319,3 +319,13 @@ Update this file at the end of every phase: status, what exists, deviations, how
 - **GPU-box fix (pandas):** `uv.lock` had resolved two pandas versions, 2.3.3 and 3.0.6, depending on which extras were synced. On pandas 3, `Series.to_numpy()` can return a read-only array, and `vitaldb.map_1hz` wrote into it ("assignment destination is read-only"). Fixed in two places:
   - `to_numpy(copy=True)` in `map_1hz`;
   - `pandas>=2.1,<3` in `pyproject.toml`, so every machine and extra combination now gets the same tested 2.3.3.
+- **Normalisation bug (found from `wave_recon = 0.0045` on the GPU box):**
+  - **Cause:** mean/std scaling over all train samples was dominated by device glitches. ~0.15% of PPG/ABP samples sit up to 25,680 / 64,224, and ECG spikes reach 642. Stored stds were ECG 21.8, PPG 933, ABP 2,195, against a real spread of ~0.3 / 10 / 23. Every normal signal became nearly constant, so reconstruction was trivially easy.
+  - **Fix (`data/store.py: NormStats`):**
+    - centre = median, scale = (p99 − p1) / 4.653 (equals the std for clean signal), from a bounded seeded subsample of train values per channel and per lab feature; parts store samples and `finalize_store` merges them;
+    - the IQR was tried first and rejected: ECG is mostly flat baseline, so the IQR (0.095 mV) pushed normal QRS peaks to z ≈ 16–20, and 8% of ECG patches hit the clip;
+    - normalised waveforms are clipped to ±`data.wave_clip` (20), so artifacts stay visible (saturated) without dominating.
+  - **Dry store after the fix:** scales ECG 0.325 / PPG 10.5 / ABP 23.4; only ~0.2% of patches hit the clip (the real glitch rate); train `wave_recon` ≈ 1.6 at step 20.
+  - **Tests:** `test_norm_stats_robust_to_artifacts` (0.2% glitches don't change the scale; merged parts = direct), `test_waveform_normalisation_is_clipped`.
+  - **Effect on existing stores:** `stats.npz` and `meta.json` must be rebuilt. For VitalDB that's offline from the raw cache.
+- Open: on the 20-case dry run, validation `wave_recon` was ~12 after one epoch, with a single validation patient (no ABP) whose signal power matches train. That's not diagnosable at this size; check validation `wave_recon` on the 3,000-case run (it should be order 1 and falling).

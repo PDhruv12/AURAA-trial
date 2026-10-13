@@ -65,7 +65,10 @@ class WindowDataset(Dataset):
         return len(self.idx)
 
     def _norm(self, w: np.ndarray) -> np.ndarray:
-        return np.nan_to_num((w - self.mean) / self.std, nan=0.0).astype(np.float32)
+        """Robust z-score with the train stats; clipped so artifacts saturate instead of exploding. NaN -> 0
+        (those patches are masked invalid anyway)."""
+        z = np.clip((w - self.mean) / self.std, -self.cfg.wave_clip, self.cfg.wave_clip)
+        return np.nan_to_num(z, nan=0.0).astype(np.float32)
 
     def _wave(self, sidx: int, wave: np.ndarray | None) -> dict:
         C, P, L, fs = self.C, self.P, self.L, self.cfg.sample_rate

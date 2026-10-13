@@ -11,7 +11,7 @@ Store layout (``store_dir``)::
     parts/<subject_id>/waves.npy     float16 [n_with_wave, C, T]   (memory-mapped at read time)
     parts/<subject_id>/ehr.npz       ragged EHR arrays + offsets + text embeddings
     parts/<subject_id>/index.parquet one row per sample of this subject
-    parts/<subject_id>/stats.npz     train-split normalisation sums
+    parts/<subject_id>/stats.npz     train-split value samples for robust normalisation
     parts/<subject_id>/_DONE         part finished (preprocessing resumes by skipping done parts)
     index.parquet, meta.json         global index / metadata, written by ``finalize_store``
     _COMPLETE                        whole store finished
@@ -80,38 +80,72 @@ def check_disjoint(index_df: pd.DataFrame) -> None:
 
 
 class NormStats:
-    """Running per-channel wave and per-feature lab sums (feed it TRAIN samples only)."""
+    """Robust per-channel wave and per-feature lab scaling (feed it TRAIN samples only).
 
-    def __init__(self, n_channels: int, n_lab_feats: int):
-        self.s = {k: np.zeros(n_channels) for k in ("w_sum", "w_sq", "w_n")}
-        self.s.update({k: np.zeros(n_lab_feats) for k in ("l_sum", "l_sq", "l_n")})
+    centre = median, scale = (p99 - p1) / 4.653 (equals the std for clean Gaussian data), estimated from a bounded
+    random subsample of values. Rare artifacts (< 1% of samples) barely move it; mean/std did: on VitalDB, ~0.15%
+    glitch samples (up to 64,000 mmHg) inflated the ABP std from ~17 to ~2,200 and squashed every normal signal
+    towards a constant. The central 98% (not the IQR) is used because ECG is mostly flat baseline with sharp QRS
+    peaks: the IQR measured only the baseline (0.095 mV), pushing normal R-peaks to z ~ 16-20 (into the clip).
+    """
+
+    K = 2000  # values kept per channel / lab feature (per part, and again when merging)
+
+    def __init__(self, n_channels: int, n_lab_feats: int, seed: int = 0):
+        self.C, self.F = n_channels, n_lab_feats
+        self.rng = np.random.default_rng(seed)
+        self.w: list[list[np.ndarray]] = [[] for _ in range(n_channels)]
+        self.l: list[list[np.ndarray]] = [[] for _ in range(n_lab_feats)]
+
+    def _take(self, x: np.ndarray) -> np.ndarray:
+        return x if len(x) <= self.K else self.rng.choice(x, self.K, replace=False)
 
     def add(self, wave: np.ndarray | None, ehr: EHREvents) -> None:
-        s = self.s
         if wave is not None:
-            w = wave.astype(np.float64)
-            ok = np.isfinite(w)
-            s["w_sum"] += np.where(ok, w, 0).sum(1)
-            s["w_sq"] += np.where(ok, w * w, 0).sum(1)
-            s["w_n"] += ok.sum(1)
-        lab = ehr.etype == EHR_LAB
-        np.add.at(s["l_sum"], ehr.feat[lab], ehr.value[lab])
-        np.add.at(s["l_sq"], ehr.feat[lab], ehr.value[lab] ** 2)
-        np.add.at(s["l_n"], ehr.feat[lab], 1)
+            for c in range(self.C):
+                x = wave[c][np.isfinite(wave[c])]
+                if len(x):
+                    self.w[c].append(self._take(x.astype(np.float32)))
+        lab = (ehr.etype == EHR_LAB) & np.isfinite(ehr.value)
+        for f in np.unique(ehr.feat[lab]):
+            self.l[f].append(ehr.value[lab][ehr.feat[lab] == f].astype(np.float32))
 
-    def merge(self, other: dict) -> None:
-        for k in self.s:
-            self.s[k] += other[k]
+    def _flat(self, lists) -> tuple[np.ndarray, np.ndarray]:
+        vals = [self._take(np.concatenate(v)) if v else np.zeros(0, np.float32) for v in lists]
+        ids = np.concatenate([np.full(len(v), i, np.int32) for i, v in enumerate(vals)]) if vals else np.zeros(0, np.int32)
+        return (np.concatenate(vals) if vals else np.zeros(0, np.float32)), ids
+
+    def arrays(self) -> dict[str, np.ndarray]:
+        w, wc = self._flat(self.w)
+        lv, lf = self._flat(self.l)
+        return {"w_val": w, "w_ch": wc, "l_val": lv, "l_feat": lf, "shape": np.array([self.C, self.F])}
+
+    def merge(self, a: dict) -> None:
+        for c in range(self.C):
+            v = a["w_val"][a["w_ch"] == c]
+            if len(v):
+                self.w[c].append(v)
+        for f in np.unique(a["l_feat"]):
+            self.l[f].append(a["l_val"][a["l_feat"] == f])
+
+    @staticmethod
+    def _robust(lists, n: int, default_scale: float = 1.0) -> tuple[list[float], list[float]]:
+        centre, scale = [0.0] * n, [default_scale] * n
+        for i, v in enumerate(lists):
+            if not v:
+                continue
+            x = np.concatenate(v).astype(np.float64)
+            p1, med, p99 = np.percentile(x, [1, 50, 99])
+            sc = (p99 - p1) / 4.6527
+            if sc <= 1e-8:  # e.g. mostly-constant values (drug rate 0): fall back to the std, then 1
+                sc = float(np.std(x)) if np.std(x) > 1e-8 else 1.0
+            centre[i], scale[i] = float(med), float(sc)
+        return centre, scale
 
     def to_meta(self) -> dict:
-        s = self.s
-        w_mean = s["w_sum"] / np.maximum(s["w_n"], 1)
-        w_std = np.sqrt(np.maximum(s["w_sq"] / np.maximum(s["w_n"], 1) - w_mean**2, 1e-8))
-        l_mean = s["l_sum"] / np.maximum(s["l_n"], 1)
-        l_std = np.sqrt(np.maximum(s["l_sq"] / np.maximum(s["l_n"], 1) - l_mean**2, 1e-8))
-        l_std[s["l_n"] < 2] = 1.0
-        return {"wave_mean": w_mean.tolist(), "wave_std": w_std.tolist(),
-                "lab_mean": l_mean.tolist(), "lab_std": l_std.tolist()}
+        wm, ws = self._robust(self.w, self.C)
+        lm, ls = self._robust(self.l, self.F)
+        return {"wave_mean": wm, "wave_std": ws, "lab_mean": lm, "lab_std": ls, "norm": "median / central-98% range"}
 
 
 # ------------------------------------------------------------------------------------------- writing
@@ -125,7 +159,7 @@ def write_part(part_dir: str | Path, records: list[WindowRecord], n_channels: in
     d = Path(part_dir)
     d.mkdir(parents=True, exist_ok=True)
     (d / "_DONE").unlink(missing_ok=True)
-    stats = NormStats(n_channels, n_lab_feats)
+    stats = NormStats(n_channels, n_lab_feats, seed=int(records[0].subject_id) if records else 0)
     waves, rows = [], []
     for i, r in enumerate(records):
         if r.split == "train":
@@ -145,7 +179,7 @@ def write_part(part_dir: str | Path, records: list[WindowRecord], n_channels: in
              etype=cat("etype", np.int8), feat=cat("feat", np.int32), value=cat("value", np.float32),
              t=cat("t", np.float32),
              text_emb=np.concatenate([r.ehr.text_emb for r in records]).astype(np.float16).reshape(-1, text_dim))
-    np.savez(d / "stats.npz", **stats.s)
+    np.savez(d / "stats.npz", **stats.arrays())
     pd.DataFrame(rows).to_parquet(d / "index.parquet", index=False)
     (d / "_DONE").write_text("ok\n")
 
@@ -162,7 +196,7 @@ def finalize_store(store_dir: str | Path, meta: dict) -> pd.DataFrame:
         with np.load(p / "stats.npz") as z:
             s = {k: z[k] for k in z.files}
         if stats is None:
-            stats = NormStats(len(s["w_sum"]), len(s["l_sum"]))
+            stats = NormStats(*map(int, s["shape"]))
         stats.merge(s)
     index = pd.concat(frames, ignore_index=True)
     index.insert(0, "sample_idx", np.arange(len(index)))

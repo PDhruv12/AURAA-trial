@@ -121,3 +121,37 @@ def test_pair_mode_returns_clean_and_noisy(tiny_src):
     item = WindowDataset(reader, "train", cfg.data, subset="paired", pair_rho=(0.3, 0.6))[0]
     assert item["noisy_mask"].mean() >= 0.25
     assert not np.allclose(item["wave"], item["wave_noisy"])
+
+
+def test_norm_stats_robust_to_artifacts():
+    from auraa.data.store import EHREvents, NormStats
+
+    rng = np.random.default_rng(0)
+    clean = rng.normal(80.0, 17.0, (3, 30000)).astype(np.float32)
+    glitchy = clean.copy()
+    idx = rng.choice(30000, 60, replace=False)  # 0.2% device-glitch samples, like VitalDB ABP
+    glitchy[:, idx] = 64000.0
+    empty = EHREvents.empty(4)
+    ms = []
+    for w in (clean, glitchy):
+        s = NormStats(3, 1, seed=0)
+        s.add(w, empty)
+        ms.append(s.to_meta())
+    for c in range(3):
+        assert ms[1]["wave_mean"][c] == pytest.approx(80.0, abs=1.5)
+        assert ms[1]["wave_std"][c] == pytest.approx(17.0, rel=0.08)  # mean/std would give ~2,200
+    # per-part samples merged in finalize give (approximately) the same stats
+    a, b = NormStats(3, 1, seed=1), NormStats(3, 1, seed=2)
+    a.add(clean[:, :15000], empty)
+    b.add(clean[:, 15000:], empty)
+    m = NormStats(3, 1)
+    m.merge(a.arrays())
+    m.merge(b.arrays())
+    assert m.to_meta()["wave_std"][0] == pytest.approx(17.0, rel=0.08)
+
+
+def test_waveform_normalisation_is_clipped(tiny_src):
+    cfg, reader = tiny_src
+    ds = WindowDataset(reader, "train", cfg.data, subset="paired")
+    z = ds._norm(np.full((3, 10), 1e6, np.float32))
+    assert (z == cfg.data.wave_clip).all()
