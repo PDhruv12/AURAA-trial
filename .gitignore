@@ -8,3 +8,13 @@ runs/
 results/
 reports/
 logs/
+
+# Safety net for the MIMIC data use agreement: never commit data-derived files
+*.npz
+*.npy
+*.parquet
+*.pt
+*.csv
+*.csv.gz
+*.dat
+*.hea

@@ -6,16 +6,25 @@
 #   uv sync --extra cuda --extra mimic           (+ --extra text to embed notes)
 #   uv run auraa embed-notes --config configs/base.yaml configs/exp/mimic3.yaml   (optional)
 #   uv run auraa suite       --config configs/base.yaml configs/exp/mimic3.yaml   (builds the store first)
+#
+# DATA USE AGREEMENT: everything MIMIC (raw CSVs, waveforms, benchmark output, store, checkpoints, per-sample
+# predictions, logs) lives in ../dataset_private, a sibling of this repo that only you can read:
+#   umask 077; mkdir -p ../dataset_private; chmod 700 ../dataset_private
+#   check: ls -ld ../dataset_private; getfacl ../dataset_private
+# Paths are relative to the repo root: run `uv run auraa ...` from there. Only aggregate reports leave it.
 run_name: mimic3
+runs_dir: ../dataset_private/auraa/runs
+results_dir: ../dataset_private/auraa/results     # includes per-sample predictions with subject ids
+reports_dir: ../dataset_private/auraa/reports     # aggregate tables/plots only
 data:
   source: mimic3
-  store_dir: data_store/mimic3
+  store_dir: ../dataset_private/auraa/store
   channels: [ECG, PPG, ABP]
   mimic3:
-    benchmark_root: /data/mimic3-benchmarks/data
-    waveform_root: /data/physionet/mimic3wdb-matched/1.0
-    clinical_root: /data/physionet/mimiciii/1.4
-    text_emb_cache: ""          # e.g. data_store/mimic3_notes_minilm.npz
+    benchmark_root: ../dataset_private/mimic3-benchmarks/data
+    waveform_root: ../dataset_private/physionet/mimic3wdb-matched/1.0
+    clinical_root: ../dataset_private/physionet/mimiciii/1.4
+    text_emb_cache: ""          # e.g. ../dataset_private/auraa/mimic3_notes_minilm.npz
     tasks: [ihm, decomp, pheno]
     decomp_stride_h: 6
     workers: 16

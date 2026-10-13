@@ -74,7 +74,7 @@ Every stage is resumable. **After any interruption, rerun the same command.**
 On the GPU box, run long jobs in tmux or with nohup:
 
 ```bash
-tmux new -s auraa 'uv run auraa suite --config configs/base.yaml configs/exp/mimic3.yaml 2>&1 | tee -a logs/mimic3.log'
+tmux new -s auraa 'uv run auraa suite --config configs/base.yaml configs/exp/mimic3.yaml 2>&1 | tee -a ../dataset_private/auraa/mimic3.log'
 ```
 
 ## MIMIC-III (data, tasks, labels)
@@ -106,6 +106,8 @@ uv run auraa embed-notes --config configs/base.yaml configs/exp/mimic3.yaml   # 
 uv run auraa data        --config configs/base.yaml configs/exp/mimic3.yaml   # -> data_store/mimic3
 uv run auraa suite       --config configs/base.yaml configs/exp/mimic3.yaml
 ```
+
+**Data use agreement:** on a shared machine, keep everything MIMIC-derived in one directory only you can read (`umask 077`, `chmod 700`; check with `ls -ld` and `getfacl`). That covers raw files, benchmark output, the store, checkpoints, per-sample predictions (which include subject IDs) and logs. That directory is `../dataset_private`, a sibling of the repo; the config's paths are relative to the repo root, so run commands from there. Permissions don't stop administrators (root); if your agreement doesn't allow that, use a machine only you control. `.gitignore` also blocks data file types as a safety net. Only aggregate reports should leave the private directory.
 
 The adapter is tested on a fake benchmark, waveform and clinical layout (`tests/test_mimic3.py`). It has not yet been run on the real data.
 
