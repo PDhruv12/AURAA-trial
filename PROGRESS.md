@@ -1,5 +1,7 @@
 # AURAA build progress
 
+**New session? Read `HANDOVER.md` first** (working agreements, current state, in-flight runs, backlog).
+
 Resume point for any session (local or GPU box). Plan: `Spec.md` → phases below.
 Update this file at the end of every phase: status, what exists, deviations, how to verify.
 
@@ -21,7 +23,7 @@ Update this file at the end of every phase: status, what exists, deviations, how
 | R5. Follow-ups to the R4 review | ✅ done | `uv run pytest` |
 | R7. VitalDB prototype data (hypotension onset, post-op AKI) | ✅ done | `uv run pytest` (116 tests) + 20-case dry run |
 | R8. Robust normalisation (median / central-98% range, clip ±20) | ✅ done | `uv run pytest` |
-| R9. Noise-robustness options + arms 2/2a/2b/3 configs + `scripts/diagnose_noise.py` + `scripts/compare_arms.py` | ✅ code done, GPU runs pending | `uv run pytest` (127 tests) + dry arms |
+| R9. Noise-robustness options + arms 2/2a/2b/3/4 configs + `scripts/diagnose_noise.py` + `scripts/compare_arms.py` | ✅ GPU runs done (`reports/exp/`); default + simplification to be decided with the user | `uv run pytest` (127 tests) + dry arms |
 
 > The phase logs below are history; file names in them predate the R2 restructure (mapping in Revision 2).
 > **Current state = Revision 9.** Phase 8 (MIMIC-IV) is superseded: the real data is MIMIC-III.
@@ -369,9 +371,11 @@ Update this file at the end of every phase: status, what exists, deviations, how
   | 2 | `vitaldb_fix_arm2.yaml` | new: B, no drift | A + frozen `r` | (bundle) |
   | 2b | `vitaldb_fix_arm2b.yaml` | arm 2's | A, `r` not frozen | effect of freezing (vs 2) |
   | 3 | `vitaldb_fix_arm3.yaml` | arm 2's | A + frozen `r` + C | effect of C (vs 2) |
+  | 4 | `vitaldb_fix_arm4.yaml` | arm 2's | A + C, `r` not frozen | effect of freezing with C on (vs 3); added by the user. Trained its own baseline (no `kind_from`), so its Δ column is against a re-trained baseline |
 
   - **Remaining confound:** B and "pre-training without drift" come from the same new pre-training. Separating them needs one more novel pre-training (B off, drift held out); only worth it if B turns out to matter.
   - Arms 2a/2b/3 need arm 2 finished first, because they reuse its baseline and/or pre-training.
+- **`scripts/ablate_r.py` (2026-10-14; user: "I want to test if r bias helps or no"):** eval-only, changes no model or training code. It re-scores a run's novel fine-tuned checkpoints on the report's noise cells with `r` replaced by: `learned` (normal), `ones` (ln r = 0, so no reliability bias), or `oracle` (eps on injected-corrupt tokens, 1 elsewhere, i.e. the ceiling for the bias). It prints AUROC per mode, the baseline for reference, and paired bootstrap Δ (learned − ones, oracle − learned). Aggregate only.
 - **`scripts/compare_arms.py`:** one table for a task, with a row per evaluation cell (clean "all" / noise / channel / gap). Each arm gets the novel AUROC (mean ± std) and its paired Δ vs the baseline [CI]; there are columns for the chosen baselines. Aggregate only.
 - **Report fix:** the p-value metrics `p_le0` / `p_holm` share the `p_` prefix of experiment parameters, so they showed up as stray `le0` / `holm` columns in the paired tables and were included when grouping cells. `report.param_cols` excludes them. A test checks the paired tables.
 
