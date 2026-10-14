@@ -1,0 +1,11 @@
+run_name: vitaldb_fix_arm4
+train:
+  noise_types: [flatline, motion]
+  finetune_lam: 1.0
+  finetune_rho_max: 0.5
+  r_weight: 1.0
+  freeze_reliability: false
+  pretrain_from: {novel: vitaldb_fix_arm2, baseline: vitaldb}
+eval:
+  tasks: [hypo10]
+
