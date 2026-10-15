@@ -1,7 +1,7 @@
 """Side-by-side table of several runs ("arms") for one task, from their result caches. Aggregate numbers only.
 
     uv run python scripts/compare_arms.py --results ../dataset_private/vitaldb/results --task hypo10 \\
-        --runs vitaldb vitaldb_fix_arm2a vitaldb_fix_arm2 vitaldb_fix_arm2b vitaldb_fix_arm3 \\
+        --runs vitaldb vitaldb_fix_arm2a vitaldb_fix_arm2 vitaldb_fix_arm2b \\
         --baselines vitaldb vitaldb_fix_arm2 [--out ../dataset_private/vitaldb/reports/arms_hypo10.md]
 
 Rows: evaluation cells (clean / noise / channel / gap). Columns: for every run the NOVEL model's AUROC

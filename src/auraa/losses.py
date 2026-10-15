@@ -16,8 +16,7 @@ the same encoder pass, so the model can use either modality to fill in the other
                  with no recent event or no older history falls back to ``random``
 
 Optional (user-requested, off by default): ``train.r_weight`` adds a supervised loss on the reliability r of
-the noisy copy (option B, ``reliability_targets``); ``finetune_loss`` can keep the consistency term during
-fine-tuning (option C).
+the noisy copy (option B, ``reliability_targets``).
 
 Wave targets are the clean raw patches (MSE). EHR targets are the event code (cross-entropy), the
 z-scored value for labs (MSE) and the text embedding for notes (1 - cosine).
@@ -40,16 +39,10 @@ def task_loss(logits: torch.Tensor, batch: dict) -> torch.Tensor:
 
 
 def finetune_loss(model: EncoderModel, batch: dict, cfg: Config) -> dict[str, torch.Tensor]:
-    """Task BCE; with ``train.finetune_lam`` > 0 (novel, option C) plus the consistency term between the clean
-    and the (augmented) input window, so fine-tuning keeps the noise invariance pre-training built."""
+    """Task BCE."""
     logits, _ = model(batch)
     out = {"task": task_loss(logits.float(), batch)}
     out["loss"] = out["task"]
-    if isinstance(model, NovelModel) and cfg.train.finetune_lam > 0 and "wave_clean" in batch:
-        z_noisy = model.wearable_branch(batch, "wave")["z"]
-        z_clean = model.wearable_branch(batch, "wave_clean")["z"]
-        out["consistency"] = F.mse_loss(z_noisy.float(), z_clean.float())
-        out["loss"] = out["loss"] + cfg.train.finetune_lam * out["consistency"]
     return out
 
 

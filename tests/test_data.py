@@ -96,10 +96,12 @@ def test_subsets_partition_the_split(tiny_src):
 
 def test_missing_modalities_produce_no_placeholders(tiny_src):
     cfg, reader = tiny_src
-    ds = WindowDataset(reader, "val", cfg.data, subset="paired", drop_ehr=True, drop_channels=["ECG"])
+    ds = WindowDataset(reader, "val", cfg.data, subset="paired", drop_channels=["ECG"])
     b = collate([ds[i] for i in range(3)])
-    assert b["ehr_code"].shape[1] == 0  # no zero-token padding for absent EHR
     assert not b["wave_valid"][:, 0].any() and b["wave_valid"][:, 1:].all()
+    wave_only = WindowDataset(reader, "train", cfg.data, subset="wave_only")
+    b = collate([wave_only[i] for i in range(min(3, len(wave_only)))])
+    assert b["ehr_code"].shape[1] == 0  # no zero-token padding for absent EHR
 
 
 def test_ehr_gap_hides_recent_events(tiny_src):

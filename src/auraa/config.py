@@ -160,7 +160,6 @@ class TrainCfg:
     r_weight: float = 0.0  # B: BCE of reliability r vs the injected-noise mask in pre-training (novel)
     finetune_rho_max: float = 0.0  # A: fine-tune on windows corrupted with rho ~ U[0, max] (both models)
     freeze_reliability: bool = False  # novel fine-tuning: keep naive pass + reliability predictor frozen
-    finetune_lam: float = 0.0  # C: consistency ||Z_w(clean) - Z_w(noisy)||^2 also in fine-tuning (novel)
     # Reuse finished runs of another run_name (kind -> run_name): pre-training only, or every stage.
     pretrain_from: dict[str, str] = field(default_factory=dict)
     kind_from: dict[str, str] = field(default_factory=dict)

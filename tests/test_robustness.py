@@ -1,5 +1,5 @@
 """Noise-robustness training options (user-requested, off by default): training noise types, fine-tune
-augmentation (A), supervised reliability (B), frozen reliability path, fine-tune consistency (C), run reuse."""
+augmentation (A), supervised reliability (B), frozen reliability path, run reuse."""
 
 import copy
 
@@ -9,7 +9,7 @@ import torch
 
 from auraa.data.dataset import WindowDataset, collate
 from auraa.data.noise import corrupt
-from auraa.losses import finetune_loss, pretrain_loss, reliability_targets
+from auraa.losses import pretrain_loss, reliability_targets
 from auraa.models import build_model
 from auraa.train import Trainer, run_dir, train_one
 from auraa.utils import seed_everything
@@ -30,14 +30,16 @@ def test_mixed_noise_respects_training_types():
     assert mask.sum() == 18 and (np.abs(cells) < 0.1).all()  # every corrupted cell is a flatline
 
 
-def test_finetune_augmentation_and_clean_copy(tiny_src):
+def test_finetune_augmentation(tiny_src):
     cfg, reader = tiny_src
     plain = WindowDataset(reader, "train", cfg.data, task="binary", subset="paired")
     aug = WindowDataset(reader, "train", cfg.data, task="binary", subset="paired", augment_rho=0.5,
-                        return_clean=True, noise_types=["flatline", "motion"], seed=3)
+                        noise_types=["flatline", "motion"], seed=3)
     fracs = [aug[i]["corrupt_mask"].mean() for i in range(len(aug))]
     assert 0 < np.mean(fracs) <= 0.5 and max(fracs) <= 0.5
-    np.testing.assert_array_equal(aug[0]["wave_clean"], plain[0]["wave"])  # clean copy = un-augmented input
+    a, p = aug[0], plain[0]
+    untouched = ~np.repeat(a["corrupt_mask"], cfg.data.patch_len, axis=1)
+    np.testing.assert_array_equal(a["wave"][untouched], p["wave"][untouched])  # only corrupted patches change
     np.testing.assert_array_equal(aug[0]["wave"], aug[0]["wave"])  # deterministic within an epoch
     a0 = aug[0]["wave"]
     aug.set_epoch(1)
@@ -77,17 +79,6 @@ def test_pretrain_reliability_loss(tiny_src):
         out["loss"].backward()
         if kind == "novel":
             assert m.reliability.net[-1].weight.grad.abs().sum() > 0  # r now gets a direct signal
-
-
-def test_finetune_consistency_option(tiny_src):
-    cfg = _cfg(tiny_src, finetune_lam=1.0)
-    reader = tiny_src[1]
-    ds = WindowDataset(reader, "train", cfg.data, task="binary", subset="paired", augment_rho=0.5, return_clean=True)
-    b = collate([ds[i] for i in range(4)])
-    out = finetune_loss(build_model(cfg, reader.meta, "novel", "binary"), b, cfg)
-    assert "consistency" in out and out["loss"] > out["task"]
-    out = finetune_loss(build_model(cfg, reader.meta, "baseline", "binary"), b, cfg)
-    assert "consistency" not in out  # baseline has no wearable branch
 
 
 def test_frozen_reliability_path_does_not_change(tiny_src, tmp_path):

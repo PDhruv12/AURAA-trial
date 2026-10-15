@@ -9,6 +9,8 @@ from auraa.data.store import EHR_LAB
 from auraa.losses import ehr_masks, pretrain_loss, wave_hide_mask
 from auraa.models import build_model
 
+from .conftest import without_ehr
+
 
 def _batch(src, n=8, **kw):
     cfg, reader = src
@@ -102,7 +104,7 @@ def test_ehr_anchor_without_older_history_falls_back_to_random():
 
 def test_ehr_masks_empty_ehr(tiny_src):
     cfg, _ = tiny_src
-    b = _batch(tiny_src, drop_ehr=True)
+    b = without_ehr(_batch(tiny_src))
     for strat in ("random", "anchor"):
         hide, target = ehr_masks(b, strat, cfg.train.mask, cfg.data.window_s)
         assert hide.shape == (8, 0)

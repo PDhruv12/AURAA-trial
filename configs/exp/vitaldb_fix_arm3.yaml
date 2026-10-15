@@ -1,9 +1,0 @@
-# Noise-robustness arm 3 = arm 2 + fine-tuning consistency (C). Run AFTER arm 2 (it reuses arm 2's runs):
-#   uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml configs/exp/vitaldb_fix_arm2.yaml configs/exp/vitaldb_fix_arm3.yaml
-# novel:    arm 2's pre-training (B) + fine-tuning with A, frozen reliability path and consistency (C)
-# baseline: arm 2's baseline (augmented fine-tuning), reused as-is
-run_name: vitaldb_fix_arm3
-train:
-  finetune_lam: 1.0
-  pretrain_from: {novel: vitaldb_fix_arm2, baseline: vitaldb}
-  kind_from: {baseline: vitaldb_fix_arm2}

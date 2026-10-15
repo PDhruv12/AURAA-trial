@@ -314,9 +314,9 @@ def train_one(cfg: Config, reader, kind: str, seed: int, task: str, force: bool 
     else:
         seed_everything(seed)
         m = build_model(c, reader.meta, kind, task)
-        tc = c.train  # options A (augmentation, both models) and C (needs the clean copy, novel only)
+        tc = c.train  # option A: augmentation, both models
         tr = WindowDataset(reader, "train", c.data, task=task, seed=seed, augment_rho=tc.finetune_rho_max,
-                           noise_types=tc.noise_types, return_clean=kind == "novel" and tc.finetune_lam > 0)
+                           noise_types=tc.noise_types)
         va = WindowDataset(reader, "val", c.data, task=task, seed=seed)  # validation stays clean
         Trainer(c, m, "finetune", fdir, tr, va, init_from=init_from).fit(force=force)
     return fdir

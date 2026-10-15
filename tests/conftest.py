@@ -19,6 +19,11 @@ def tiny_config() -> Config:
     ])
 
 
+def without_ehr(batch: dict) -> dict:
+    """The batch with an empty EHR sequence (every ``ehr_*`` tensor cut to length 0)."""
+    return {k: v[:, :0] if k.startswith("ehr_") else v for k, v in batch.items()}
+
+
 @pytest.fixture(scope="session")
 def tiny_src():
     cfg = tiny_config()

@@ -7,7 +7,7 @@ from auraa.losses import pretrain_loss, task_loss
 from auraa.models.novel import NovelModel, clinical_anchor_times
 from auraa.models import build_model, count, parity_report
 
-from .conftest import tiny_config
+from .conftest import tiny_config, without_ehr
 
 
 def _batch(src, split="train", n=4, subset="paired", **kw):
@@ -52,11 +52,10 @@ def test_missing_modalities(tiny_src, kind):
     """Spec 5.2.4: missing modality must run without placeholder zero tokens."""
     cfg, reader = tiny_src
     model = build_model(cfg, reader.meta, kind).eval()
-    for kw in ({"drop_ehr": True}, {"subset": "ehr_only"}, {"subset": "wave_only"}, {"subset": "all", "n": 16},
-               {"drop_channels": ["ECG", "PPG"]}, {"drop_ehr": True, "drop_channels": ["ABP"]}):
-        b = _batch(tiny_src, "train", **kw)
-        if kw.get("drop_ehr"):
-            assert b["ehr_code"].shape[1] == 0
+    for kw in ({"no_ehr": True}, {"subset": "ehr_only"}, {"subset": "wave_only"}, {"subset": "all", "n": 16},
+               {"drop_channels": ["ECG", "PPG"]}, {"no_ehr": True, "drop_channels": ["ABP"]}):
+        kw = dict(kw)
+        b = without_ehr(_batch(tiny_src, "train", **kw)) if kw.pop("no_ehr", False) else _batch(tiny_src, "train", **kw)
         logits, _ = model(b, need_weights=True)
         assert torch.isfinite(logits).all(), kw
 
