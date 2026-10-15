@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 import torch
 
-from auraa.evaluate import ResultCache, evaluate_all, experiment_cells
+from auraa.config import Config
+from auraa.evaluate import ResultCache, cell_data_key, evaluate_all, experiment_cells
 from auraa.metrics import bootstrap_ci, paired_bootstrap_delta, task_metrics
 from auraa.report import load_paired, load_table, make_report
 from auraa.train import run_dir, train_all
@@ -176,3 +177,31 @@ def test_moving_the_store_does_not_invalidate_runs_or_cells(suite_cfg):
     c.data.store_dir = "/somewhere/else"  # same data, different machine/path
     assert evaluate_all(c) == 0  # no refusal, nothing recomputed
     train_all(c)  # finished runs are reused without --force
+
+
+def test_cells_with_identical_inputs_share_one_pass():
+    cells = experiment_cells(Config())
+    key = {(e, str(p)): cell_data_key(e, p) for e, p in cells}
+    k0 = key["noise", str({"rho": 0.0, "type": "motion"})]
+    assert all(key["noise", str({"rho": 0.0, "type": t})] == k0 for t in ("flatline", "drift", "mixed"))
+    assert key["channel", str({"drop": []})] == k0  # no noise, nothing dropped, windows with a waveform
+    assert key["gap", str({"hours": 0.0})] == key["clean", str({"subset": "all"})]
+    assert key["attention", "{}"] == key["clean", str({"subset": "paired"})]
+    assert key["reliability", str({"rho": 0.5, "type": "drift"})] == key["noise", str({"rho": 0.5, "type": "drift"})]
+    assert key["noise", str({"rho": 0.5, "type": "drift"})] != key["noise", str({"rho": 0.5, "type": "motion"})]
+    assert len(set(key.values())) < len(cells)
+
+
+def test_duplicate_cells_get_identical_predictions(suite_cfg):
+    evaluate_all(suite_cfg)
+    cache = ResultCache(f"{suite_cfg.results_dir}/{suite_cfg.run_name}")
+    recs = {(r["exp"], json.dumps(r["params"], sort_keys=True)): r for r in cache.all_records()
+            if r["model"] == "novel" and r["seed"] == 0 and r["params"]["task"] == "binary"}
+    a = recs["clean", json.dumps({"subset": "all", "task": "binary"}, sort_keys=True)]
+    b = recs["gap", json.dumps({"hours": 0.0, "task": "binary"}, sort_keys=True)]
+    pa = np.load(cache.pred_path(a["exp"], "novel", 0, a["params"], a["ckpt_sha"], a["eval_hash"]))
+    pb = np.load(cache.pred_path(b["exp"], "novel", 0, b["params"], b["ckpt_sha"], b["eval_hash"]))
+    np.testing.assert_array_equal(pa["prob"], pb["prob"])
+    rel = [r for (e, _), r in recs.items() if e == "reliability"]
+    assert rel and all("r_detect_auroc" in r["metrics"] for r in rel)  # hook metrics only on their own cells
+    assert not any("r_detect_auroc" in r["metrics"] for (e, _), r in recs.items() if e == "noise")

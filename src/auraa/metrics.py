@@ -126,23 +126,34 @@ def to_device(batch: dict, device) -> dict:
     return {k: v.to(device, non_blocking=True) if torch.is_tensor(v) else v for k, v in batch.items()}
 
 
-@torch.no_grad()
 def predict(model, loader, device, hook=None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Return (labels [N, k], probabilities [N, k], subject ids [N], sample ids [N]).
 
     ``hook(batch, enc)`` collects extras.
     """
-    model.eval()
-    ys, ps, gs, ss = [], [], [], []
+    y, probs, g, s = predict_many({0: model}, loader, device, {0: hook})
+    return y, probs[0], g, s
+
+
+@torch.no_grad()
+def predict_many(models: dict, loader, device, hooks: dict | None = None):
+    """Several models on the SAME batches (the data is loaded once). Returns (labels [N, k],
+    {key: probabilities [N, k]}, subject ids [N], sample ids [N]); ``hooks[key](batch, enc)`` collects extras."""
+    hooks = hooks or {}
+    for m in models.values():
+        m.eval()
+    ys, gs, ss, ps = [], [], [], {k: [] for k in models}
     for batch in loader:
         batch = to_device(batch, device)
-        logits, enc = model(batch, need_weights=bool(hook is not None and hook.need_weights))
         ys.append(batch["y"].float().cpu().numpy())
-        ps.append(torch.sigmoid(logits.float()).cpu().numpy())
         gs.append(batch["subject_id"].cpu().numpy())
         ss.append(batch["sample_idx"].cpu().numpy())
-        if hook is not None:
-            hook(batch, enc)
+        for k, m in models.items():
+            hook = hooks.get(k)
+            logits, enc = m(batch, need_weights=bool(hook is not None and hook.need_weights))
+            ps[k].append(torch.sigmoid(logits.float()).cpu().numpy())
+            if hook is not None:
+                hook(batch, enc)
     if not ys:
-        return np.zeros((0, 0)), np.zeros((0, 0)), np.zeros(0), np.zeros(0, np.int64)
-    return np.concatenate(ys), np.concatenate(ps), np.concatenate(gs), np.concatenate(ss)
+        return np.zeros((0, 0)), {k: np.zeros((0, 0)) for k in models}, np.zeros(0), np.zeros(0, np.int64)
+    return np.concatenate(ys), {k: np.concatenate(v) for k, v in ps.items()}, np.concatenate(gs), np.concatenate(ss)

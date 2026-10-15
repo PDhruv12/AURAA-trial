@@ -50,14 +50,17 @@ def corrupt(wave: np.ndarray, patch_len: int, rho: float, noise_type: str, rng: 
     cells = rng.choice(C * P, size=n, replace=False)
     mask.flat[cells] = True
     t = np.arange(patch_len) / fs
+    # Random draws happen per cell in a fixed order; the motion filter runs once over all motion cells
+    # (one sosfilt call per cell dominated the cost). Same numbers as filtering cell by cell.
+    motion = []  # (c, slice, amplitude, raw noise)
     for cell in cells:
         c, p = divmod(int(cell), P)
         sl = slice(p * patch_len, (p + 1) * patch_len)
         kind = noise_type if noise_type != "mixed" else types[rng.integers(len(types))]
         s = float(ch_std[c])
         if kind == "motion":
-            z = sosfilt(_motion_sos(fs), rng.normal(0, 1, patch_len + 200))[200:]
-            out[c, sl] += rng.uniform(2.0, 4.0) * s * z / (z.std() + 1e-8)
+            raw = rng.normal(0, 1, patch_len + 200)
+            motion.append((c, sl, rng.uniform(2.0, 4.0) * s, raw))
         elif kind == "flatline":
             out[c, sl] = rng.normal(0, 0.01 * s, patch_len)
         elif kind == "drift":
@@ -65,4 +68,8 @@ def corrupt(wave: np.ndarray, patch_len: int, rho: float, noise_type: str, rng: 
             out[c, sl] += rng.uniform(2.0, 4.0) * s * np.sin(2 * np.pi * f * t + rng.uniform(0, 2 * np.pi))
         else:
             raise ValueError(f"Unknown noise type {kind}")
+    if motion:
+        z = sosfilt(_motion_sos(fs), np.stack([m[3] for m in motion]), axis=-1)[:, 200:]
+        for (c, sl, amp, _), zi in zip(motion, z):
+            out[c, sl] += amp * zi / (zi.std() + 1e-8)
     return out, mask
