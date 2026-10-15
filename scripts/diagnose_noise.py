@@ -33,8 +33,6 @@ from auraa.models import build_model
 from auraa.train import best_or_last, run_dir, with_seed
 from auraa.utils import resolve_device
 
-NOISE = ("flatline", "drift", "motion")
-
 
 def load(cfg, reader, kind, seed, task, stage):
     c = with_seed(cfg, seed, task if stage != "pretrain" else "")
@@ -98,6 +96,7 @@ def main():
     ap.add_argument("--task", required=True)
     ap.add_argument("--n", type=int, default=1024, help="test windows sampled")
     ap.add_argument("--rho", type=float, default=0.25)
+    ap.add_argument("--types", nargs="*", default=["flatline", "drift", "motion"], help="e.g. add step wander")
     a = ap.parse_args()
     cfg = load_config(a.config, a.set)
     device = resolve_device(cfg.device)
@@ -114,7 +113,7 @@ def main():
         pre = load(cfg, reader, "novel", seed, a.task, "pretrain").to(device)
         base = {k: run(m, batches(cfg, reader, a.task, idx), device, latents=(k == "novel")) for k, m in models.items()}
         z_pre_clean = run(pre, batches(cfg, reader, a.task, idx), device, latents=True)["z"]
-        for kind_noise in NOISE:
+        for kind_noise in a.types:
             spec = NoiseSpec(a.rho, kind_noise, cfg.eval.noise_seed)
             for ch in chans + [None]:
                 for k, m in models.items():
@@ -147,7 +146,7 @@ def main():
     print("\n1) PREDICTED RISK: mean over seeds of (noisy - clean) predicted probability")
     print("   label 0 = no hypotension coming (a rise = false alarms); label 1 = hypotension coming")
     print(S.pivot_table(index=["noise", "corrupted"], columns=["model", "label"], values="delta_p").round(3))
-    print("\n   clean mean predicted risk:", S[S.noise == NOISE[0]].groupby(["model", "label"]).clean_p.mean().round(3).to_dict())
+    print("\n   clean mean predicted risk:", S[S.noise == a.types[0]].groupby(["model", "label"]).clean_p.mean().round(3).to_dict())
     print("\n2) LATENT CHANGE ||Z(noisy)-Z(clean)|| / ||Z(clean)|| for the novel wearable latents (mean over seeds)")
     print(pd.DataFrame(inv).groupby("noise")[["pretrained", "fine_tuned"]].mean().round(3))
     print("\n3) RELIABILITY r per channel (novel; mean over seeds)")

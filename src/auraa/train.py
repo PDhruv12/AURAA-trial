@@ -96,7 +96,8 @@ class Trainer:
         # load on CPU: RNG states must stay CPU ByteTensors; load_state_dict moves weights / optimizer state
         # to the model's device
         ck = torch.load(last, map_location="cpu", weights_only=False)
-        check_compat(ck["config"], self.cfg, str(self.run_dir), force)
+        check_compat(ck["config"], self.cfg, str(self.run_dir), force,
+                     "novel" if isinstance(self.model, NovelModel) else "baseline")
         self.state = dict(ck["trainer"])
         if self.state["complete"]:
             return True
@@ -223,13 +224,13 @@ def run_is_complete(run_dir: str | Path) -> bool:
     return (Path(run_dir) / "DONE.json").exists()
 
 
-def check_compat(ckpt_config: dict, cfg: Config, what: str, force: bool) -> None:
+def check_compat(ckpt_config: dict, cfg: Config, what: str, force: bool, kind: str | None = None) -> None:
     """Refuse to reuse/evaluate a checkpoint whose data/model config differs from ``cfg`` (unless forced).
 
     Strict ``load_state_dict`` only catches shape changes; hyper-parameters such as ``model.tau``/``beta``, the
     RoPE periods or the anchor times live in non-persistent buffers / attributes and would silently differ.
     """
-    diff = compat_diff(ckpt_config, cfg)
+    diff = compat_diff(ckpt_config, cfg, kind)
     if diff and not force:
         raise RuntimeError(f"{what} was trained with a different data/model config ({', '.join(diff)}). "
                            "Use a new run_name, or --force to use it anyway.")
@@ -243,8 +244,8 @@ def run_config(rdir: str | Path) -> dict:
     return torch.load(best_or_last(rdir), map_location="cpu", weights_only=False)["config"]
 
 
-def check_done_run(rdir: str | Path, cfg: Config, force: bool) -> None:
-    check_compat(run_config(rdir), cfg, str(rdir), force)
+def check_done_run(rdir: str | Path, cfg: Config, force: bool, kind: str | None = None) -> None:
+    check_compat(run_config(rdir), cfg, str(rdir), force, kind)
 
 
 # ------------------------------------------------------------------------------------------- orchestration
@@ -269,7 +270,7 @@ def _reused(cfg: Config, kind: str, stage: str, rdir: Path, c: Config, force: bo
         return False
     if not run_is_complete(rdir):
         raise RuntimeError(f"{rdir} (reused from run '{src}') is not finished: train run '{src}' first")
-    check_done_run(rdir, c, force)
+    check_done_run(rdir, c, force, kind)
     print(f"[reuse] {kind} {stage} from run '{src}'")
     return True
 
@@ -296,7 +297,7 @@ def train_one(cfg: Config, reader, kind: str, seed: int, task: str, force: bool 
         if _reused(cfg, kind, "pretrain", pdir, pc, force):
             pass
         elif run_is_complete(pdir):
-            check_done_run(pdir, pc, force)
+            check_done_run(pdir, pc, force, kind)
         else:
             seed_everything(seed)
             m = build_model(pc, reader.meta, kind)
@@ -310,7 +311,7 @@ def train_one(cfg: Config, reader, kind: str, seed: int, task: str, force: bool 
     if _reused(cfg, kind, f"finetune_{task}", fdir, c, force):
         pass
     elif run_is_complete(fdir):
-        check_done_run(fdir, c, force)
+        check_done_run(fdir, c, force, kind)
     else:
         seed_everything(seed)
         m = build_model(c, reader.meta, kind, task)

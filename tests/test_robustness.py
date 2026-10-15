@@ -141,3 +141,68 @@ def test_reuse_chain_like_arm2_then_arm3(tiny_src, tmp_path):
     fdir = train_one(arm3, reader, "baseline", 0, "binary")
     assert fdir == tmp_path / "arm2" / "baseline" / "seed0" / "finetune_binary"
     assert not (tmp_path / "arm3").exists()
+
+
+# ------------------------------------------------------------------------------------- arm 5: step / wander noise
+def test_existing_noise_types_unchanged():
+    """Golden sums from the original per-cell implementation: earlier runs' noise must stay bit-identical."""
+    std = np.array([0.3, 13.6, 29.0])
+    w = np.random.default_rng(5).normal(0, 1, (3, 3000)) * std[:, None]
+    gold = {"motion": 3617.688428594307, "flatline": 2527.366343288328, "drift": -26655.834845486617,
+            "mixed": 22588.957469101817}
+    for typ, s in gold.items():
+        out, m = corrupt(w, 250, 0.5, typ, np.random.default_rng(1), std, 100.0)
+        assert float(out.sum()) == s and m.sum() == 18, typ
+
+
+@pytest.mark.parametrize("typ,types", [("step", None), ("wander", None), ("mixed", ("flatline", "motion", "step"))])
+def test_run_noise_types(typ, types):
+    w = np.zeros((3, 30000))
+    kw = {"types": types} if types else {}
+    for rho in (0.1, 0.5, 1.0):
+        out, m = corrupt(w, 250, rho, typ, np.random.default_rng(3), np.ones(3), 100.0, **kw)
+        assert m.sum() == round(rho * 360)  # exactly rho of all cells, as for the per-patch types
+        assert not ((out != 0).reshape(3, 120, 250).any(-1) & ~m).any()  # nothing outside the mask
+    out, m = corrupt(w, 250, 0.25, typ, np.random.default_rng(3), np.ones(3), 100.0, **kw)
+    if typ == "step":  # constant offset of 2-4 x scale over runs of consecutive patches
+        vals = np.abs(out[out != 0])
+        assert vals.min() >= 2 and vals.max() <= 4
+        assert max(np.diff(np.flatnonzero(np.diff(np.r_[0, row.astype(int), 0])))[::2].max() for row in m) >= 2
+    if typ == "wander":  # continuous, tapered: no jumps anywhere, in particular not at patch edges
+        assert np.abs(np.diff(out, axis=1)).max() < 0.1
+
+
+# ------------------------------------------------------------------------------------- arm 5: context features
+def test_context_stats_see_a_level_shift():
+    from auraa.models.novel import N_CONTEXT_STATS, N_STATS, patch_stats
+
+    B, C, P, L = 1, 3, 12, 25
+    x = torch.sin(torch.arange(P * L, dtype=torch.float32) / 3).repeat(B, C, 1).reshape(B, C, P, L)
+    x[0, 2, 5] += 3.0  # one ABP patch shifted up
+    valid = torch.ones(B, C, P, dtype=torch.bool)
+    assert patch_stats(x, valid).shape == (B, C * P, N_STATS)
+    f = patch_stats(x, valid, context=True).reshape(B, C, P, N_STATS + N_CONTEXT_STATS)[0]
+    lev2, jump, other = f[..., N_STATS + 1], f[..., N_STATS + 2], f[..., N_STATS + 4]
+    assert lev2[2, 5] > 1 and lev2[2, 5] == lev2.abs().max()  # the shifted patch stands out from its neighbours
+    assert jump[2, 5] > 1 and jump[0, 5] < 0.5
+    assert other[0, 5] > other[0, 4] + 0.3 and other[1, 5] > other[1, 4] + 0.3  # ECG/PPG see that ABP moved...
+    assert other[2, 5] < other[0, 5] - 0.3  # ... while ABP sees that they did not
+
+
+def test_context_switch_model_and_reuse(tiny_src):
+    from auraa.config import compat_diff
+
+    cfg, reader = tiny_src
+    on = copy.deepcopy(cfg)
+    on.model.rel_context_stats = True
+    ds = WindowDataset(reader, "train", cfg.data, task="binary", subset="paired")
+    b = collate([ds[i] for i in range(4)])
+    m = build_model(on, reader.meta, "novel", "binary")
+    assert torch.isfinite(m(b)[0]).all()
+    assert build_model(on, reader.meta, "baseline", "binary").ffn_hidden == \
+        build_model(cfg, reader.meta, "baseline", "binary").ffn_hidden  # parity sizing unchanged
+    saved = cfg.to_dict()
+    assert compat_diff(saved, on, "novel") == ["model.rel_context_stats"]
+    assert compat_diff(saved, on, "baseline") == []  # a baseline run can be reused under the novel-only switch
+    del saved["model"]["rel_context_stats"]  # runs saved before the option existed = its default (off)
+    assert compat_diff(saved, cfg, "novel") == []

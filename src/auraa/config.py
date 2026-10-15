@@ -117,6 +117,7 @@ class ModelCfg:
     rope_min_period_s: float = 5.0
     rope_max_period_s: float = 3.0 * 86400.0
     rel_hidden: int = 128
+    rel_context_stats: bool = False  # user-requested (arm 5): neighbour / level-shift inputs for r
     time_buckets: int = 64
     parity_tol: float = 0.05
     mae_decoder_layers: int = 1
@@ -275,16 +276,24 @@ def without_paths(d: dict) -> dict:
             if not k.endswith(("_dir", "_root", "_cache"))}
 
 
-def compat_diff(saved: dict, current: Config) -> list[str]:
+# Model keys that only change the NOVEL model: ignored when checking a baseline run. The baseline is sized for
+# parity against the novel model with these at their defaults (``models._parity_config``), so they never change it.
+NOVEL_ONLY_KEYS = ("model.rel_context_stats",)
+
+
+def compat_diff(saved: dict, current: Config, kind: str | None = None) -> list[str]:
     """Keys under ``data`` / ``model`` / ``seed`` that differ between a saved run config and ``current``.
 
     These define what a checkpoint *is*; train-loop settings (epochs, lr, ...) may change between resumes,
-    and locations (``LOCATION_KEYS``) may differ between machines.
+    and locations (``LOCATION_KEYS``) may differ between machines. A key missing from an older saved config
+    counts as its default (so adding a new, default-off option does not invalidate existing runs).
     """
-    cur = current.to_dict()
+    cur, default = current.to_dict(), _flatten(Config().to_dict())
     a = _flatten({k: saved.get(k) for k in ("data", "model", "seed")})
     b = _flatten({k: cur[k] for k in ("data", "model", "seed")})
-    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k) and not k.startswith(LOCATION_KEYS))
+    skip = LOCATION_KEYS + (NOVEL_ONLY_KEYS if kind == "baseline" else ())
+    return sorted(k for k in set(a) | set(b)
+                  if a.get(k, default.get(k)) != b.get(k, default.get(k)) and not k.startswith(skip))
 
 
 def save_config(cfg: Config, path: str | Path) -> None:
