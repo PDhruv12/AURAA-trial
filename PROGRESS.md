@@ -24,7 +24,7 @@ Update this file at the end of every phase: status, what exists, deviations, how
 | R7. VitalDB prototype data (hypotension onset, post-op AKI) | ✅ done | `uv run pytest` (116 tests) + 20-case dry run |
 | R8. Robust normalisation (median / central-98% range, clip ±20) | ✅ done | `uv run pytest` |
 | R9. Noise-robustness options + arms 2/2a/2b/3/4 configs + `scripts/diagnose_noise.py` + `scripts/compare_arms.py` | ✅ GPU runs done (`reports/exp/`); default + simplification to be decided with the user | `uv run pytest` (127 tests) + dry arms |
-| R10. Arm 5a as the default, arm 5 context features removed; full all-task run `vitaldb_v2` | ⏳ code done; GPU run pending | `uv run pytest` (133 tests) |
+| R10. Arm 5a as the default, arm 5 context features removed; full all-task run `vitaldb_v2` | ✅ GPU run done (`reports/exp/summary_v2_full_run.md`, FINDINGS.md Finding 8) | `uv run pytest` (133 tests) |
 
 > The phase logs below are history; file names in them predate the R2 restructure (mapping in Revision 2).
 > **Current state = Revision 9.** Phase 8 (MIMIC-IV) is superseded: the real data is MIMIC-III.
