@@ -172,37 +172,13 @@ def test_run_noise_types(typ, types):
         assert np.abs(np.diff(out, axis=1)).max() < 0.1
 
 
-# ------------------------------------------------------------------------------------- arm 5: context features
-def test_context_stats_see_a_level_shift():
-    from auraa.models.novel import N_CONTEXT_STATS, N_STATS, patch_stats
+def test_compat_diff_tolerates_added_and_removed_options():
+    from auraa.config import Config, compat_diff
 
-    B, C, P, L = 1, 3, 12, 25
-    x = torch.sin(torch.arange(P * L, dtype=torch.float32) / 3).repeat(B, C, 1).reshape(B, C, P, L)
-    x[0, 2, 5] += 3.0  # one ABP patch shifted up
-    valid = torch.ones(B, C, P, dtype=torch.bool)
-    assert patch_stats(x, valid).shape == (B, C * P, N_STATS)
-    f = patch_stats(x, valid, context=True).reshape(B, C, P, N_STATS + N_CONTEXT_STATS)[0]
-    lev2, jump, other = f[..., N_STATS + 1], f[..., N_STATS + 2], f[..., N_STATS + 4]
-    assert lev2[2, 5] > 1 and lev2[2, 5] == lev2.abs().max()  # the shifted patch stands out from its neighbours
-    assert jump[2, 5] > 1 and jump[0, 5] < 0.5
-    assert other[0, 5] > other[0, 4] + 0.3 and other[1, 5] > other[1, 4] + 0.3  # ECG/PPG see that ABP moved...
-    assert other[2, 5] < other[0, 5] - 0.3  # ... while ABP sees that they did not
-
-
-def test_context_switch_model_and_reuse(tiny_src):
-    from auraa.config import compat_diff
-
-    cfg, reader = tiny_src
-    on = copy.deepcopy(cfg)
-    on.model.rel_context_stats = True
-    ds = WindowDataset(reader, "train", cfg.data, task="binary", subset="paired")
-    b = collate([ds[i] for i in range(4)])
-    m = build_model(on, reader.meta, "novel", "binary")
-    assert torch.isfinite(m(b)[0]).all()
-    assert build_model(on, reader.meta, "baseline", "binary").ffn_hidden == \
-        build_model(cfg, reader.meta, "baseline", "binary").ffn_hidden  # parity sizing unchanged
+    cfg = Config()
     saved = cfg.to_dict()
-    assert compat_diff(saved, on, "novel") == ["model.rel_context_stats"]
-    assert compat_diff(saved, on, "baseline") == []  # a baseline run can be reused under the novel-only switch
-    del saved["model"]["rel_context_stats"]  # runs saved before the option existed = its default (off)
-    assert compat_diff(saved, cfg, "novel") == []
+    saved["model"]["rel_context_stats"] = False  # option removed since (arm 5): ignored
+    del saved["model"]["rel_hidden"]  # option missing from an older run: counts as its default
+    assert compat_diff(saved, cfg) == []
+    cfg.model.rel_hidden = 64
+    assert compat_diff(saved, cfg) == ["model.rel_hidden"]

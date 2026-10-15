@@ -3,7 +3,9 @@
 #   uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml
 # Tasks: hypo5 / hypo10 / hypo15 (hypotension onset) and aki (post-op KDIGO AKI). 3,000 cases, downloaded once
 # into cache_dir/raw; rebuilding the store (other horizons/stride/labels) needs no network.
-run_name: vitaldb
+# Training uses the default noise-robustness settings (arm 5a, see PROGRESS.md). The first run, "vitaldb", was
+# spec-literal: configs/exp/vitaldb_spec.yaml reproduces it (the arms reuse its baseline pre-training).
+run_name: vitaldb_v2
 runs_dir: ../dataset_private/vitaldb/runs
 results_dir: ../dataset_private/vitaldb/results
 reports_dir: ../dataset_private/vitaldb/reports

@@ -1,10 +1,10 @@
-# Arm 5a (user-requested): arm 2 + "step" training noise. Layer on top of arm 2:
+# Arm 5a (user-requested; now the default training setup): arm 2 + "step" training noise. Layer on top of arm 2:
 #   uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml configs/exp/vitaldb_fix_arm2.yaml configs/exp/vitaldb_fix_arm5a.yaml
 # novel:    NEW pre-training with B, training noise flatline + motion + step (level shifts over runs of patches),
 #           fine-tuned with A and a frozen reliability path (as arm 2)
-# baseline: existing pre-training (run "vitaldb") + fine-tuning with A on the same noise set (trained here; arm 5 reuses it)
+# baseline: existing pre-training (run "vitaldb") + fine-tuning with A on the same noise set
 # Held out (never in training): drift, wander (continuous, tapered slow sine without patch-edge jumps).
-# Compare with arm 2 -> effect of step noise; with arm 5 -> effect of the context features.
+# Compare with arm 2 -> effect of step noise. (Arm 5, + context features for r, was removed: no gain.)
 run_name: vitaldb_fix_arm5a
 train:
   noise_types: [flatline, motion, step]

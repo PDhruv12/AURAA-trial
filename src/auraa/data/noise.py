@@ -17,7 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.signal import butter, sosfilt
 
-NOISE_TYPES = ("motion", "flatline", "drift")  # default training types and the eval "mixed" mix
+NOISE_TYPES = ("motion", "flatline", "drift")  # the eval "mixed" mix (and the fallback when no types are given)
 RUN_TYPES = ("step", "wander")
 RUN_PATCHES = {"step": (2, 8), "wander": (4, 12)}  # run length in patches (inclusive)
 _TYPE_CODE = {"motion": 1, "flatline": 2, "drift": 3, "mixed": 4, "step": 5, "wander": 6}

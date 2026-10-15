@@ -1,0 +1,11 @@
+# The first VitalDB run ("vitaldb"): spec-literal training, no noise-robustness options. Layer on top of vitaldb.yaml:
+#   uv run auraa suite --config configs/base.yaml configs/exp/vitaldb.yaml configs/exp/vitaldb_spec.yaml
+# Its baseline pre-training is reused by the arm configs (pretrain_from: {baseline: vitaldb}).
+run_name: vitaldb
+train:
+  noise_types: [motion, flatline, drift]
+  r_weight: 0.0
+  finetune_rho_max: 0.0
+  freeze_reliability: false
+eval:
+  noise_types: [motion, flatline, drift, mixed]

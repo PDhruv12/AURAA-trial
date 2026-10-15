@@ -3,9 +3,7 @@ baseline for parameter parity (spec section 5)."""
 
 from __future__ import annotations
 
-import copy
-
-from ..config import NOVEL_ONLY_KEYS, Config
+from ..config import Config
 from .baseline import BaselineModel
 from .novel import NovelModel
 
@@ -44,25 +42,16 @@ def match_baseline(cfg: Config, n_codes: int, n_out: int, target: int) -> tuple[
     return best[1], best[2]
 
 
-def _parity_config(cfg: Config) -> Config:
-    """``cfg`` with the novel-only options (``NOVEL_ONLY_KEYS``) at their defaults: the baseline is sized against
-    this novel model, so switching such an option never changes the baseline (and its runs can be reused)."""
-    c, default = copy.deepcopy(cfg), Config()
-    for key in NOVEL_ONLY_KEYS:
-        section, name = key.split(".")
-        setattr(getattr(c, section), name, getattr(getattr(default, section), name))
-    return c
-
-
 def build_model(cfg: Config, meta: dict, kind: str, task: str | None = None):
     """``task`` sets the head size (its number of labels); pre-training models get a 1-unit head."""
     task = task or cfg.train.task
     n_codes, n_out = n_codes_from_meta(meta), len(meta["tasks"][task]) if task else 1
+    novel = NovelModel(cfg, n_codes, n_out)
     if kind == "novel":
-        return NovelModel(cfg, n_codes, n_out)
+        return novel
     if kind != "baseline":
         raise ValueError(kind)
-    L, ffn = match_baseline(cfg, n_codes, n_out, count(NovelModel(_parity_config(cfg), n_codes, n_out)))
+    L, ffn = match_baseline(cfg, n_codes, n_out, count(novel))
     return BaselineModel(cfg, n_codes, n_out, L, ffn)
 
 

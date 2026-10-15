@@ -241,7 +241,7 @@ def evaluate_all(cfg: Config, kinds=KINDS, overwrite: bool = False, force: bool 
                 if not run_is_complete(fdir):
                     print(f"[eval] skip {fdir}: not trained")
                     continue
-                check_done_run(fdir, c, force, kind)  # cheap (DONE.json); the checkpoint loads only if needed
+                check_done_run(fdir, c, force)  # cheap (DONE.json); the checkpoint loads only if needed
                 ckpt = best_or_last(fdir)
                 shas[seed, kind] = file_sha256(ckpt)
                 ckpts[seed, kind] = (c, ckpt)

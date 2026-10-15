@@ -117,7 +117,6 @@ class ModelCfg:
     rope_min_period_s: float = 5.0
     rope_max_period_s: float = 3.0 * 86400.0
     rel_hidden: int = 128
-    rel_context_stats: bool = False  # user-requested (arm 5): neighbour / level-shift inputs for r
     time_buckets: int = 64
     parity_tol: float = 0.05
     mae_decoder_layers: int = 1
@@ -156,11 +155,12 @@ class TrainCfg:
     mask: MaskCfg = field(default_factory=MaskCfg)
     lam: float = 1.0
     consistency_rho: tuple[float, float] = (0.1, 0.75)
-    # Noise robustness options (user-requested deviations; all OFF by default = spec-literal training):
-    noise_types: list[str] = field(default_factory=lambda: ["motion", "flatline", "drift"])  # training noise
-    r_weight: float = 0.0  # B: BCE of reliability r vs the injected-noise mask in pre-training (novel)
-    finetune_rho_max: float = 0.0  # A: fine-tune on windows corrupted with rho ~ U[0, max] (both models)
-    freeze_reliability: bool = False  # novel fine-tuning: keep naive pass + reliability predictor frozen
+    # Noise robustness (user-requested deviations, default = arm 5a; spec-literal: r_weight 0, finetune_rho_max 0,
+    # freeze_reliability false, noise_types [motion, flatline, drift]). drift and wander stay out of training.
+    noise_types: list[str] = field(default_factory=lambda: ["flatline", "motion", "step"])  # training noise
+    r_weight: float = 1.0  # B: BCE of reliability r vs the injected-noise mask in pre-training (novel)
+    finetune_rho_max: float = 0.5  # A: fine-tune on windows corrupted with rho ~ U[0, max] (both models)
+    freeze_reliability: bool = True  # novel fine-tuning: keep naive pass + reliability predictor frozen
     # Reuse finished runs of another run_name (kind -> run_name): pre-training only, or every stage.
     pretrain_from: dict[str, str] = field(default_factory=dict)
     kind_from: dict[str, str] = field(default_factory=dict)
@@ -173,7 +173,8 @@ class EvalCfg:
     seeds: list[int] = field(default_factory=lambda: [0, 1, 2])
     subsets: list[str] = field(default_factory=lambda: ["all", "paired", "ehr_only", "wave_only"])
     rhos: list[float] = field(default_factory=lambda: [0.0, 0.1, 0.25, 0.5, 0.75])
-    noise_types: list[str] = field(default_factory=lambda: ["motion", "flatline", "drift", "mixed"])
+    noise_types: list[str] = field(
+        default_factory=lambda: ["motion", "flatline", "drift", "mixed", "step", "wander"])
     noise_seed: int = 1234
     channel_drops: list[list[str]] = field(
         default_factory=lambda: [[], ["ECG"], ["PPG"], ["ABP"], ["ECG", "PPG"], ["ECG", "ABP"], ["PPG", "ABP"]]
@@ -276,24 +277,18 @@ def without_paths(d: dict) -> dict:
             if not k.endswith(("_dir", "_root", "_cache"))}
 
 
-# Model keys that only change the NOVEL model: ignored when checking a baseline run. The baseline is sized for
-# parity against the novel model with these at their defaults (``models._parity_config``), so they never change it.
-NOVEL_ONLY_KEYS = ("model.rel_context_stats",)
-
-
-def compat_diff(saved: dict, current: Config, kind: str | None = None) -> list[str]:
+def compat_diff(saved: dict, current: Config) -> list[str]:
     """Keys under ``data`` / ``model`` / ``seed`` that differ between a saved run config and ``current``.
 
     These define what a checkpoint *is*; train-loop settings (epochs, lr, ...) may change between resumes,
     and locations (``LOCATION_KEYS``) may differ between machines. A key missing from an older saved config
-    counts as its default (so adding a new, default-off option does not invalidate existing runs).
+    counts as its default (so adding a new, default-off option does not invalidate existing runs); a saved key
+    the config no longer has (a removed option) is ignored.
     """
     cur, default = current.to_dict(), _flatten(Config().to_dict())
     a = _flatten({k: saved.get(k) for k in ("data", "model", "seed")})
     b = _flatten({k: cur[k] for k in ("data", "model", "seed")})
-    skip = LOCATION_KEYS + (NOVEL_ONLY_KEYS if kind == "baseline" else ())
-    return sorted(k for k in set(a) | set(b)
-                  if a.get(k, default.get(k)) != b.get(k, default.get(k)) and not k.startswith(skip))
+    return sorted(k for k in b if a.get(k, default.get(k)) != b[k] and not k.startswith(LOCATION_KEYS))
 
 
 def save_config(cfg: Config, path: str | Path) -> None:
