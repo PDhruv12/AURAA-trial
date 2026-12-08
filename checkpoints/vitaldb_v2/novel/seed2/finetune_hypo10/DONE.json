@@ -1,0 +1,253 @@
+{
+  "best": 0.8052078037159168,
+  "best_epoch": 10,
+  "steps": 15136,
+  "config": {
+    "run_name": "vitaldb_v2",
+    "seed": 2,
+    "device": "auto",
+    "runs_dir": "../dataset_private/vitaldb/runs",
+    "results_dir": "../dataset_private/vitaldb/results",
+    "reports_dir": "../dataset_private/vitaldb/reports",
+    "data": {
+      "source": "vitaldb",
+      "store_dir": "../dataset_private/vitaldb/store",
+      "sample_rate": 100,
+      "window_s": 300,
+      "patch_s": 2.5,
+      "channels": [
+        "ECG",
+        "PPG",
+        "ABP"
+      ],
+      "max_M": 256,
+      "wave_clip": 20.0,
+      "text_dim": 384,
+      "n_lab_feats": 32,
+      "n_med_types": 32,
+      "ehr_lookback_h": 336,
+      "split_fracs": [
+        0.7,
+        0.15,
+        0.15
+      ],
+      "split_seed": 0,
+      "synthetic": {
+        "n_subjects": 600,
+        "windows_per_subject": 4,
+        "seed": 0,
+        "anchor_range_h": [
+          -48.0,
+          -1.0
+        ],
+        "n_distractors": [
+          8,
+          30
+        ],
+        "missing_wave_frac": 0.1,
+        "missing_ehr_frac": 0.1
+      },
+      "mimic3": {
+        "benchmark_root": "",
+        "waveform_root": "",
+        "clinical_root": "",
+        "text_emb_cache": "",
+        "tasks": [
+          "ihm",
+          "decomp",
+          "pheno"
+        ],
+        "decomp_stride_h": 6,
+        "channel_names": {
+          "ECG": [
+            "II"
+          ],
+          "PPG": [
+            "PLETH"
+          ],
+          "ABP": [
+            "ABP",
+            "ART"
+          ]
+        },
+        "min_valid_frac": 0.5,
+        "n_top_meds": 64,
+        "workers": 8
+      },
+      "vitaldb": {
+        "cache_dir": "../dataset_private/vitaldb",
+        "tasks": [
+          "hypo",
+          "aki"
+        ],
+        "hypo_horizons_min": [
+          5,
+          10,
+          15
+        ],
+        "hypo_stride_s": 300,
+        "map_threshold": 65.0,
+        "hypo_min_s": 60.0,
+        "channel_tracks": {
+          "ECG": "SNUADC/ECG_II",
+          "PPG": "SNUADC/PLETH",
+          "ABP": "SNUADC/ART"
+        },
+        "drug_tracks": [
+          "Orchestra/PPF20_RATE",
+          "Orchestra/RFTN20_RATE",
+          "Orchestra/RFTN50_RATE",
+          "Orchestra/PHEN_RATE",
+          "Orchestra/NEPI_RATE",
+          "Orchestra/DOPA_RATE",
+          "Orchestra/EPI_RATE",
+          "Orchestra/VASO_RATE"
+        ],
+        "drug_change_ratio": 0.5,
+        "max_cases": 3000,
+        "case_seed": 0,
+        "min_valid_frac": 0.5,
+        "workers": 8
+      }
+    },
+    "model": {
+      "d": 128,
+      "heads": 4,
+      "k_wearable": 64,
+      "k_clinical": 32,
+      "ffn_mult": 4,
+      "dropout": 0.1,
+      "n_fusion_layers": 5,
+      "eps": 0.0001,
+      "tau": 60.0,
+      "beta": 8.0,
+      "rope_min_period_s": 5.0,
+      "rope_max_period_s": 1209600,
+      "rel_hidden": 128,
+      "time_buckets": 64,
+      "parity_tol": 0.05,
+      "mae_decoder_layers": 1
+    },
+    "train": {
+      "task": "hypo10",
+      "batch_size": 32,
+      "lr": 0.0003,
+      "weight_decay": 0.05,
+      "epochs": 30,
+      "warmup_steps": 200,
+      "grad_clip": 1.0,
+      "num_workers": 4,
+      "amp": true,
+      "early_stop_patience": 5,
+      "pretrain_epochs": 15,
+      "mask": {
+        "wave_strategies": [
+          "random",
+          "channel",
+          "block"
+        ],
+        "wave_probs": [
+          0.4,
+          0.3,
+          0.3
+        ],
+        "wave_ratio": 0.5,
+        "block_s": [
+          10.0,
+          30.0
+        ],
+        "ehr_strategies": [
+          "random",
+          "anchor"
+        ],
+        "ehr_probs": [
+          0.7,
+          0.3
+        ],
+        "ehr_ratio": 0.15,
+        "anchor_horizon_h": 6.0,
+        "anchor_abnormal_z": 2.0,
+        "ehr_weight": 1.0
+      },
+      "lam": 1.0,
+      "consistency_rho": [
+        0.1,
+        0.75
+      ],
+      "noise_types": [
+        "flatline",
+        "motion",
+        "step"
+      ],
+      "r_weight": 1.0,
+      "finetune_rho_max": 0.5,
+      "freeze_reliability": true,
+      "pretrain_from": {},
+      "kind_from": {},
+      "log_every_steps": 20
+    },
+    "eval": {
+      "tasks": [],
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "subsets": [
+        "all",
+        "paired",
+        "ehr_only",
+        "wave_only"
+      ],
+      "rhos": [
+        0.0,
+        0.1,
+        0.25,
+        0.5,
+        0.75
+      ],
+      "noise_types": [
+        "motion",
+        "flatline",
+        "drift",
+        "mixed",
+        "step",
+        "wander"
+      ],
+      "noise_seed": 1234,
+      "channel_drops": [
+        [],
+        [
+          "ECG"
+        ],
+        [
+          "PPG"
+        ],
+        [
+          "ABP"
+        ],
+        [
+          "ECG",
+          "PPG"
+        ],
+        [
+          "ECG",
+          "ABP"
+        ],
+        [
+          "PPG",
+          "ABP"
+        ]
+      ],
+      "gap_hours": [
+        0.0,
+        6.0,
+        24.0
+      ],
+      "reliability_rho": 0.5,
+      "attn_batches": 4,
+      "n_boot": 1000,
+      "batch_size": 64
+    }
+  }
+}

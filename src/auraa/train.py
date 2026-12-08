@@ -216,7 +216,12 @@ class Trainer:
 
 def best_or_last(run_dir: str | Path) -> Path:
     ck = Path(run_dir) / "ckpt"
-    return ck / "best.pt" if (ck / "best.pt").exists() else ck / "last.pt"
+    path = ck / "best.pt" if (ck / "best.pt").exists() else ck / "last.pt"
+    if path.exists():
+        with open(path, "rb") as f:
+            if f.read(23) == b"version https://git-lfs":
+                raise RuntimeError(f"{path} is a Git LFS pointer, not the weights: install git-lfs, then `git lfs pull`")
+    return path
 
 
 def run_is_complete(run_dir: str | Path) -> bool:

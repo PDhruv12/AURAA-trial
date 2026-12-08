@@ -1,0 +1,34 @@
+# Sample check: the shipped vitaldb_v2 hypo10 models (checkpoints/, 3 seeds x novel/baseline) on a small VitalDB
+# sample. CPU only, ~130 MB download, ~10 min on a laptop. Layer on top of vitaldb.yaml:
+#   C="configs/base.yaml configs/exp/vitaldb.yaml configs/exp/vitaldb_sample.yaml"
+#   uv run auraa data --config $C && uv run auraa eval --config $C && uv run auraa report --config $C
+# The sample: 20 patients from the full run's TEST split (10 with a hypo10 positive, 10 without; 22 cases,
+# 388 windows, 17 positive), picked by scripts/prepare_sample_check.py, so no training patient is in it. Inputs
+# are normalised with the full run's training statistics (configs/sample/meta.json), as the models saw them.
+# With 17 positives the AUROCs differ from the full test set's (reports/vitaldb_v2/report.md) and have wide
+# CIs: this checks that the pipeline and the models' behaviour reproduce, not the reported numbers.
+# Expected output: reports/sample_check_hypo10/report.md (CPU runs reproduce its tables exactly; the report
+# is written to reports_dir below, with two figures that the committed copy leaves out).
+run_name: vitaldb_v2
+device: cpu
+runs_dir: checkpoints                    # shipped in the repo (weights via Git LFS)
+results_dir: ../dataset_private/vitaldb_sample/results
+reports_dir: ../dataset_private/vitaldb_sample/reports
+data:
+  store_dir: ../dataset_private/vitaldb_sample/store
+  vitaldb:
+    cache_dir: ../dataset_private/vitaldb_sample
+    norm_meta: configs/sample/meta.json
+    only_cases: [338, 561, 679, 734, 833, 1421, 1524, 2746, 3077, 3346, 3391, 3518, 3552, 4282, 4369, 4392, 4408,
+                 5198, 5209, 5255, 5616, 5871]
+    workers: 4
+train:
+  num_workers: 0
+eval:
+  tasks: [hypo10]
+  subsets: [all]
+  rhos: [0.0, 0.5]
+  noise_types: [flatline, step, drift]   # trained, trained, held out
+  channel_drops: [[], [ABP]]
+  gap_hours: [0.0]
+  batch_size: 16                       # fits a laptop (CPU, ~7 GB RAM)

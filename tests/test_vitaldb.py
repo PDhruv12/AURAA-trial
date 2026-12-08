@@ -272,3 +272,32 @@ def test_current_map_reference(built, tmp_path):
     rec = cache.get("clean", CURRENT_MAP, 0, {"subset": "all", "task": "hypo10"}, "none", "e1")
     assert rec["n"] > 0 and rec["n_with_map"] == rec["n"]
     assert current_map_cells(cfg, reader, cache, "hypo10", "e1") == 0  # cached
+
+
+def test_evaluation_sample_uses_reference_norm(built, tmp_path):
+    """only_cases + norm_meta: exactly these cases, every patient in the test split, normalised with the full
+    store's statistics (a test-only sample has no training patients to compute its own)."""
+    import json
+    from pathlib import Path
+
+    cfg, *_ = built
+    full = StoreReader(cfg.data.store_dir)
+    s = _cfg(tmp_path)
+    s.data.vitaldb.only_cases = [1, 8, 9]  # subjects 101 and 108 (both of 108's cases)
+    with pytest.raises(ValueError, match="norm_meta"):
+        vdb.build_vitaldb_store(s, progress=False)
+    s.data.vitaldb.norm_meta = str(Path(cfg.data.store_dir) / "meta.json")
+    vdb.build_vitaldb_store(s, progress=False)
+    sample = StoreReader(s.data.store_dir)
+
+    assert set(sample.index.subject_id) == {101, 108} and set(sample.index.split) == {"test"}
+    for subj in (101, 108):  # the same windows as in the full store
+        assert (sample.index.subject_id == subj).sum() == (full.index.subject_id == subj).sum()
+    for k in ("wave_mean", "wave_std", "lab_mean", "lab_std"):
+        assert sample.meta[k] == full.meta[k]
+    assert sample.meta["norm_from"] == s.data.vitaldb.norm_meta
+
+    bad = json.loads(Path(s.data.vitaldb.norm_meta).read_text()) | {"n_lab_feats": 1}
+    (tmp_path / "bad.json").write_text(json.dumps(bad))
+    with pytest.raises(ValueError, match="n_lab_feats"):
+        vdb.reference_norm(str(tmp_path / "bad.json"), {**full.meta})

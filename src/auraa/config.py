@@ -65,6 +65,10 @@ class VitaldbCfg:
     drug_change_ratio: float = 0.5  # drug event at start / stop / a rate change of >= 50% (TCI pumps jitter)
     max_cases: int = 3000  # 0 = all eligible cases
     case_seed: int = 0
+    # Evaluation sample: build exactly these cases and put every patient in the test split (pick them from a full
+    # run's test split, e.g. with scripts/prepare_sample_check.py). Needs norm_meta.
+    only_cases: list[int] = field(default_factory=list)
+    norm_meta: str = ""  # take normalisation from this meta.json (e.g. the full run's) instead of this store's train split
     min_valid_frac: float = 0.5  # a window has a waveform if >= 1 channel is at least this complete
     workers: int = 8
 

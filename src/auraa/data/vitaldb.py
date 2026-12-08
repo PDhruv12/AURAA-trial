@@ -37,7 +37,8 @@ import pandas as pd
 
 from ..config import Config
 from ..utils import atomic_npz_save
-from .store import EHR_LAB, EHREvents, WindowRecord, assign_subject_splits, finalize_store, part_done, write_part
+from .store import (EHR_LAB, NORM_KEYS, EHREvents, WindowRecord, assign_subject_splits, finalize_store, part_done,
+                    write_part)
 
 API = "https://api.vitaldb.net"
 PRE_HYPO_S = 60.0  # onset only: no MAP below threshold in this many seconds before t*
@@ -305,12 +306,21 @@ def build_vitaldb_store(cfg: Config, progress: bool = True) -> None:
     dc, vc = cfg.data, cfg.data.vitaldb
     cache, out = Path(vc.cache_dir), Path(dc.store_dir)
     tables = load_tables(cache / "_cache")
-    caseids = select_cases(cfg, tables, cache / "_cache")
+    if vc.only_cases:  # evaluation sample: exactly these cases, all in the test split
+        if not vc.norm_meta:
+            raise ValueError("data.vitaldb.only_cases needs data.vitaldb.norm_meta: a test-only sample has no "
+                             "training patients to compute the normalisation from")
+        caseids = sorted(vc.only_cases)
+    else:
+        caseids = select_cases(cfg, tables, cache / "_cache")
     cases = tables["cases"][tables["cases"].caseid.isin(caseids)].copy()
     labs = tables["labs"][tables["labs"].caseid.isin(caseids)].copy()
     labs["result"] = pd.to_numeric(labs["result"], errors="coerce")
     labs = labs.dropna(subset=["dt", "result"])
-    splits = assign_subject_splits(cases.subjectid.unique(), dc.split_fracs, dc.split_seed)
+    if vc.only_cases:
+        splits = {int(s): "test" for s in cases.subjectid.unique()}
+    else:
+        splits = assign_subject_splits(cases.subjectid.unique(), dc.split_fracs, dc.split_seed)
     lab_names = sorted(tables["labs"].name.dropna().unique().tolist())
     drug_names = [t.split("/")[-1] for t in vc.drug_tracks]
     tasks = task_columns(cfg)
@@ -326,7 +336,17 @@ def build_vitaldb_store(cfg: Config, progress: bool = True) -> None:
     subjects = [s for s in sorted(cases.subjectid.unique().tolist())
                 if not part_done(out / "parts" / str(s)) and not (out / "parts" / str(s) / "_EMPTY").exists()]
     _run(_process_subject, subjects, vc.workers, progress, "vitaldb samples")
-    finalize_store(out, {"source": "vitaldb", "channels": list(dc.channels), "text_dim": dc.text_dim,
-                         "sample_rate": dc.sample_rate, "window_s": dc.window_s, "tasks": tasks,
-                         "n_lab_feats": len(lab_names) + len(drug_names), "n_med_types": 1,
-                         "lab_names": lab_names + [f"rate:{d}" for d in drug_names]})
+    meta = {"source": "vitaldb", "channels": list(dc.channels), "text_dim": dc.text_dim,
+            "sample_rate": dc.sample_rate, "window_s": dc.window_s, "tasks": tasks,
+            "n_lab_feats": len(lab_names) + len(drug_names), "n_med_types": 1,
+            "lab_names": lab_names + [f"rate:{d}" for d in drug_names]}
+    finalize_store(out, meta, norm=reference_norm(vc.norm_meta, meta) if vc.norm_meta else None)
+
+
+def reference_norm(path: str, meta: dict) -> dict:
+    """Normalisation of another store (its meta.json), checked to describe the same inputs as ``meta``."""
+    ref = json.loads(Path(path).read_text())
+    for k in ("channels", "n_lab_feats", "n_med_types", "lab_names", "sample_rate", "window_s"):
+        if ref.get(k) != meta[k]:
+            raise ValueError(f"{path}: {k} differs from this store's ({ref.get(k)!r} vs {meta[k]!r})")
+    return {k: ref[k] for k in NORM_KEYS} | {"norm_from": str(path)}

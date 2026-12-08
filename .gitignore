@@ -6,7 +6,10 @@ __pycache__/
 data_store/
 runs/
 results/
-reports/
+# tracked: the vitaldb_v2 suite report and the sample check's expected output (aggregate numbers + figures)
+reports/*
+!reports/vitaldb_v2/
+!reports/sample_check_hypo10/
 logs/
 
 # Safety net for the MIMIC data use agreement: never commit data-derived files
@@ -18,3 +21,6 @@ logs/
 *.csv.gz
 *.dat
 *.hea
+
+# Shipped vitaldb_v2 checkpoints (weights via Git LFS, see .gitattributes)
+!checkpoints/**/*.pt

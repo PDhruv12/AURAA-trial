@@ -184,8 +184,13 @@ def write_part(part_dir: str | Path, records: list[WindowRecord], n_channels: in
     (d / "_DONE").write_text("ok\n")
 
 
-def finalize_store(store_dir: str | Path, meta: dict) -> pd.DataFrame:
-    """Combine finished parts into the global index + meta (train-only normalisation stats)."""
+NORM_KEYS = ("wave_mean", "wave_std", "lab_mean", "lab_std", "norm")
+
+
+def finalize_store(store_dir: str | Path, meta: dict, norm: dict | None = None) -> pd.DataFrame:
+    """Combine finished parts into the global index + meta (train-only normalisation stats).
+
+    ``norm``: normalisation to use instead (``NORM_KEYS``, e.g. a full run's, for an evaluation sample)."""
     d = Path(store_dir)
     parts = sorted(p for p in (d / "parts").iterdir() if part_done(p))
     frames, stats = [], None
@@ -202,7 +207,7 @@ def finalize_store(store_dir: str | Path, meta: dict) -> pd.DataFrame:
     index.insert(0, "sample_idx", np.arange(len(index)))
     check_disjoint(index)
     index.to_parquet(d / "index.parquet", index=False)
-    (d / "meta.json").write_text(json.dumps({**meta, **stats.to_meta()}, indent=2))
+    (d / "meta.json").write_text(json.dumps({**meta, **(norm if norm is not None else stats.to_meta())}, indent=2))
     (d / "_COMPLETE").write_text("ok\n")
     return index
 

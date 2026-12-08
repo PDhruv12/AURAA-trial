@@ -105,3 +105,13 @@ def test_done_json_records_config(tiny_src, tmp_path):
     cfg, _ = tiny_src
     saved = run_config(tmp_path / "r")
     assert saved["model"] == cfg.to_dict()["model"] and compat_diff(saved, cfg) == []  # JSON: tuples -> lists
+
+
+def test_lfs_pointer_instead_of_weights_is_reported(tmp_path):
+    """A clone without git-lfs has pointer files where the shipped checkpoints should be."""
+    from auraa.train import best_or_last
+
+    (tmp_path / "ckpt").mkdir()
+    (tmp_path / "ckpt" / "best.pt").write_text("version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 7\n")
+    with pytest.raises(RuntimeError, match="git lfs pull"):
+        best_or_last(tmp_path)
